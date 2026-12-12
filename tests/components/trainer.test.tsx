@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 
 import { Trainer } from "@/components/trainer/trainer";
-import { deferred, installFakeMedia, item, liveStream, mockFetch, result } from "./utils";
+import { deferred, installFakeAudio, installFakeMedia, item, liveStream, mockFetch, result } from "./utils";
 
 const summary = {
   attempts: 1,
@@ -135,5 +135,32 @@ describe("home data streaming in (regression: choices lost when the data arrived
     expect(el.type).toBe(FreshTrainer);
     expect(el.props.duePromise).toBeInstanceOf(Promise);
     vi.doUnmock("@/lib/server/stats-data");
+  });
+});
+
+describe("sound and automation settings", () => {
+  it("can be switched off on the start screen and are remembered", async () => {
+    mockFetch({});
+    render(<Trainer />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Zvuk a automatika" }));
+    const sounds = screen.getByRole("checkbox", { name: /Zvuky/ });
+    const read = screen.getByRole("checkbox", { name: /Přečíst „Řekni to takhle“ nahlas/ });
+    const record = screen.getByRole("checkbox", { name: /Nahrávat zopakování samo/ });
+    // On by default.
+    expect([sounds, read, record].map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, true]);
+    await user.click(record);
+    await user.click(sounds);
+    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: false });
+  });
+
+  it("the start tap unlocks Web Audio (iOS plays nothing that a tap did not start)", async () => {
+    const audio = installFakeAudio();
+    installFakeMedia(() => new Promise(() => {}));
+    mockFetch({});
+    render(<Trainer />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /Začít/ }));
+    expect(audio.instances[0]?.resume).toHaveBeenCalled();
+    expect(audio.instances[0]?.silentSamples).toBe(1);
   });
 });

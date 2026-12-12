@@ -1,14 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, MAX_RESPONSE_CHARS, type InputMode } from "@/lib/config";
+import { needsRepeat, sameWords, targetSentence } from "@/lib/grading/target";
+import type { SpeechEndEvent } from "@/lib/speech-end";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
-import { GradeAside, GradeBody, repeatTarget, SpeedLine, Verdict } from "./feedback";
+import { Details, DetailsToggle, MeaningNote, PromptLine, SaidLine, Verdict } from "./feedback";
+import { getSettings, updateSettings, useSettings } from "./settings";
+import { playCue, wait } from "./sounds";
 import { speak, stopSpeaking, ttsSupported } from "./tts";
 import type { useRecorder } from "./use-recorder";
 
 type Recorder = ReturnType<typeof useRecorder>;
+
+/** After a correct and natural answer the next item comes on its own after this long. */
+export const CLEAN_ADVANCE_MS = 2500;
+/** After a repeat that matched. */
+export const REPEAT_ADVANCE_MS = 1000;
+/** Failed repeats before the drill offers to move on. */
+export const MAX_REPEAT_TRIES = 2;
 
 type Phase =
   | { name: "speaking" }
@@ -22,9 +33,12 @@ type Phase =
 
 type RepeatState =
   | { name: "idle" }
+  /** "Řekni to takhle" is being read aloud before the repeat. */
+  | { name: "listening" }
   | { name: "recording" }
   | { name: "checking" }
-  | { name: "result"; passed: boolean; said: string; tries: number }
+  | { name: "result"; passed: boolean; said: string }
+  | { name: "noSpeech" }
   | { name: "micError" };
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
@@ -49,6 +63,49 @@ async function transcribe(blob: Blob, mimeType: string) {
   return json as { text: string; words: TranscriptWord[] };
 }
 
+// --- Space / Enter: the main action of whatever is on screen ---------------------
+
+function isEditable(t: EventTarget | null) {
+  return t instanceof HTMLElement && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+}
+
+/**
+ * Space, or Enter outside a text field, runs the main action. A control reached with the
+ * keyboard (Tab) keeps its own Space/Enter; one that was only clicked does not.
+ */
+function isPrimaryKey(e: KeyboardEvent) {
+  if (e.code !== "Space" && e.key !== "Enter") return false;
+  if (e.altKey || e.ctrlKey || e.metaKey || isEditable(e.target)) return false;
+  const el = e.target instanceof HTMLElement ? e.target : null;
+  const control = el?.closest("button, a, [role=radio]");
+  if (control && !control.closest("[data-primary]")) {
+    let keyboardFocus = true;
+    try {
+      keyboardFocus = control.matches(":focus-visible");
+    } catch {
+      /* old engine: keep the control's own key */
+    }
+    if (keyboardFocus) return false;
+  }
+  return true;
+}
+
+function usePrimaryKey(action: (() => void) | null) {
+  const ref = useRef(action);
+  useEffect(() => {
+    ref.current = action;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || !isPrimaryKey(e) || !ref.current) return;
+      e.preventDefault();
+      ref.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
 export function Drill(props: {
   item: Item;
   index: number;
@@ -62,6 +119,9 @@ export function Drill(props: {
   onEnd: () => void;
 }) {
   const { item, inputMode, recorder, sessionId } = props;
+  // useRecorder returns a new object on every render (level meter, clock): hooks depend on
+  // its stable functions, or their timers would restart all the time.
+  const { start: startRecorder, stop: stopRecorder, cancel: cancelRecorder } = recorder;
   const [phase, setPhase] = useState<Phase>(() =>
     inputMode === "text" ? { name: "typing" } : item.mode === "quick_answer" && ttsSupported() ? { name: "speaking" } : { name: "recording" },
   );
@@ -75,12 +135,18 @@ export function Drill(props: {
   // --- voice: play question / start recording -------------------------------
   const startRecording = useCallback(async () => {
     try {
-      recStartRef.current = await recorder.start();
+      const startedAt = await startRecorder();
+      // The beep says "speak now". It starts when recording really starts; its length is
+      // left out of latency and total time by moving both anchors past it.
+      const beepMs = playCue("start");
+      anchorRef.current += beepMs;
+      shownAtRef.current += beepMs;
+      recStartRef.current = startedAt;
       setPhase({ name: "recording" });
     } catch (e) {
       setPhase({ name: "error", message: e instanceof Error ? e.message : "Mikrofon se nepodařilo spustit." });
     }
-  }, [recorder]);
+  }, [startRecorder]);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,8 +180,8 @@ export function Drill(props: {
           inputMode,
           responseText: args.text,
           words: args.words ?? null,
-          recordingOffsetMs:
-            recStartRef.current != null ? Math.max(0, Math.round(recStartRef.current - anchorRef.current)) : null,
+          // May be slightly negative when the recorder started faster than the beep lasted.
+          recordingOffsetMs: recStartRef.current != null ? Math.round(recStartRef.current - anchorRef.current) : null,
           elapsedMs: args.elapsedMs ?? null,
           typing: args.typing ?? null,
           retried: retriedRef.current,
@@ -130,8 +196,9 @@ export function Drill(props: {
 
   const finishRecording = useCallback(async (opts?: { auto?: boolean }) => {
     const elapsedMs = Math.round(performance.now() - shownAtRef.current);
-    const rec = await recorder.stop();
+    const rec = await stopRecorder();
     if (!rec) return;
+    playCue("stop");
     const autoStopped = !!opts?.auto;
     setPhase({ name: "transcribing", autoStopped });
     try {
@@ -144,26 +211,14 @@ export function Drill(props: {
     } catch (e) {
       setPhase({ name: "error", message: e instanceof Error ? e.message : String(e) });
     }
-  }, [recorder, submitAttempt]);
+  }, [stopRecorder, submitAttempt]);
 
-  // A forgotten recording stops on its own.
+  // A forgotten recording stops on its own. The answer itself never ends on silence:
+  // thinking pauses are what the drill measures.
   useEffect(() => {
     if (phase.name !== "recording") return;
     const t = setTimeout(() => finishRecording({ auto: true }), MAX_RECORDING_MS);
     return () => clearTimeout(t);
-  }, [phase.name, finishRecording]);
-
-  // Space finishes the recording on a keyboard.
-  useEffect(() => {
-    if (phase.name !== "recording") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLInputElement)) {
-        e.preventDefault();
-        finishRecording();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, [phase.name, finishRecording]);
 
   const retryItem = useCallback(() => {
@@ -178,16 +233,17 @@ export function Drill(props: {
     startRecording();
   }, [inputMode, startRecording]);
 
+  const { onNext } = props;
   const skip = useCallback(() => {
     stopSpeaking();
-    recorder.cancel();
-    props.onNext();
-  }, [props, recorder]);
+    cancelRecorder();
+    onNext();
+  }, [onNext, cancelRecorder]);
 
   return (
     <div className="flex min-h-dvh flex-col">
       <DrillHeader {...props} onEnd={() => { stopSpeaking(); recorder.cancel(); props.onEnd(); }} />
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-7 pb-8 sm:px-14">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 pb-3 sm:px-14 sm:pb-8">
         {phase.name === "feedback" ? (
           <FeedbackView
             item={item}
@@ -227,9 +283,41 @@ function AutoStopNote() {
   );
 }
 
+function SpeakerIcon({ muted = false }: { muted?: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none" />
+      {muted ? (
+        <path d="M17 9l5 6M22 9l-5 6" />
+      ) : (
+        <>
+          <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M19 6a8.5 8.5 0 0 1 0 12" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function SoundToggle() {
+  const { sounds } = useSettings();
+  return (
+    <button
+      type="button"
+      aria-pressed={sounds}
+      aria-label="Zvuky"
+      title={sounds ? "Zvuky zapnuté" : "Zvuky vypnuté"}
+      onClick={() => updateSettings({ sounds: !sounds })}
+      className={`flex min-h-11 min-w-11 items-center justify-center ${sounds ? "text-muted" : "text-faint"}`}
+    >
+      <SpeakerIcon muted={!sounds} />
+    </button>
+  );
+}
+
 function DrillHeader(props: { index: number; total: number; timeLeft: string; onEnd: () => void }) {
   return (
-    <header className="pt-safe mx-auto w-full max-w-6xl px-7 sm:px-14 sm:pt-5">
+    <header className="pt-safe mx-auto w-full max-w-6xl px-5 sm:px-14 sm:pt-5">
       <div className="flex items-center gap-6">
         <button type="button" onClick={props.onEnd} className="min-h-11 text-sm text-muted">
           Ukončit
@@ -241,6 +329,9 @@ function DrillHeader(props: { index: number; total: number; timeLeft: string; on
         </div>
         <span className="ml-auto text-sm text-muted sm:ml-0">
           {props.index + 1} ze {props.total} · zbývá {props.timeLeft}
+        </span>
+        <span className="-ml-3 -mr-3">
+          <SoundToggle />
         </span>
       </div>
       <div className="mt-2 flex gap-[3px] sm:hidden" aria-hidden="true">
@@ -279,6 +370,17 @@ function PromptView(props: {
 }) {
   const { item, phase } = props;
   const processing = phase.name === "transcribing" || phase.name === "grading";
+
+  usePrimaryKey(
+    phase.name === "speaking"
+      ? stopSpeaking
+      : phase.name === "recording"
+        ? props.onDone
+        : phase.name === "error" || phase.name === "empty"
+          ? props.onRetry
+          : null,
+  );
+
   return (
     <div className="flex flex-1 flex-col pt-10 sm:justify-center sm:px-16 sm:pt-0">
       <p className="cap mb-4 sm:mb-6">
@@ -301,10 +403,6 @@ function PromptView(props: {
           {phase.name === "grading" && (
             <p className="font-serif text-xl leading-relaxed sm:text-2xl">{phase.text}</p>
           )}
-          <div className="mt-6">
-            <p className="cap mb-1">Jak by to řekl kolega · příklad</p>
-            <p className="font-serif text-lg italic sm:text-xl">{item.reference_answers[0]}</p>
-          </div>
         </div>
       )}
 
@@ -312,7 +410,7 @@ function PromptView(props: {
         <div className="mt-10 border-t border-line pt-5">
           <p className="text-sm text-bad">{phase.message}</p>
           <div className="mt-4 flex flex-wrap gap-6">
-            <button type="button" onClick={props.onRetry} className="min-h-11 text-sm font-semibold text-accent underline underline-offset-4">
+            <button type="button" data-primary onClick={props.onRetry} className="min-h-11 text-sm font-semibold text-accent underline underline-offset-4">
               Zkusit znovu
             </button>
             <button type="button" onClick={props.onNext} className="min-h-11 text-sm text-muted underline underline-offset-4">
@@ -326,7 +424,7 @@ function PromptView(props: {
         <div className="mt-10 border-t border-line pt-5">
           <p className="text-sm">Nic jsem neslyšel. Zkontroluj mikrofon a zkus to znovu.</p>
           <div className="mt-4 flex flex-wrap gap-6">
-            <button type="button" onClick={props.onRetry} className="min-h-11 text-sm font-semibold text-accent underline underline-offset-4">
+            <button type="button" data-primary onClick={props.onRetry} className="min-h-11 text-sm font-semibold text-accent underline underline-offset-4">
               Nahrát znovu
             </button>
             <button type="button" onClick={props.onNext} className="min-h-11 text-sm text-muted underline underline-offset-4">
@@ -353,6 +451,7 @@ function RecordButton({ active, level, onClick, label }: { active: boolean; leve
       <div className="absolute inset-4 rounded-full bg-accent-mid sm:hidden" />
       <button
         type="button"
+        data-primary
         aria-label={label}
         onClick={onClick}
         className="relative flex h-16 w-16 items-center justify-center rounded-full bg-accent sm:h-[60px] sm:w-[60px]"
@@ -384,7 +483,9 @@ function VoiceControls({ speaking, level, onDone, onSkip }: { speaking: boolean;
         <p className="text-sm sm:text-base">
           {speaking ? "Poslouchej otázku…" : `Poslouchám · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`}
         </p>
-        <p className="mt-1 hidden text-[13px] text-muted sm:block">Mezerník ukončí nahrávání</p>
+        <p className="mt-1 hidden text-[13px] text-muted sm:block">
+          {speaking ? "Mezerník přeskočí čtení" : "Mezerník ukončí nahrávání"}
+        </p>
       </div>
       <span className="hidden flex-1 sm:block" />
       <button type="button" onClick={onSkip} className="min-h-11 text-sm text-muted underline underline-offset-4">
@@ -477,69 +578,226 @@ function FeedbackView(props: {
   onResult: (r: AttemptResult) => void;
 }) {
   const { item, text, result, inputMode, recorder } = props;
+  const cancelRecorder = recorder.cancel;
+  // After "Nesouhlasím" the parent swaps in the second opinion, so `result` is always current.
+  const grade = result.grade;
+  const target = grade ? targetSentence(grade) : "";
+  const mustRepeat = !!grade && needsRepeat(grade, result.passed);
+  const showTarget = !!target && (mustRepeat || !sameWords(text, target));
+
   const [repeat, setRepeat] = useState<RepeatState>({ name: "idle" });
+  const [tries, setTries] = useState(0);
   const [excluded, setExcluded] = useState(false);
   const [dispute, setDispute] = useState<{ state: "idle" | "loading" | "done" | "error"; message?: string }>({ state: "idle" });
   const [excludeError, setExcludeError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [typed, setTyped] = useState("");
+  const [playing, setPlaying] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  /** Delay of the pending automatic move to the next item (null: none). */
+  const [autoNext, setAutoNext] = useState<number | null>(null);
 
-  // After "Nesouhlasím" the parent swaps in the second opinion, so `result` is always current.
-  const grade = result.grade;
-  const target = grade ? repeatTarget(grade) : "";
-  const hadErrors = !!grade && (!result.passed || grade.errors.some((e) => e.severity !== "cosmetic"));
-  const tries = repeat.name === "result" ? repeat.tries : 0;
-  const canContinue =
-    excluded ||
-    !grade ||
-    !hadErrors ||
-    repeat.name === "micError" ||
-    (repeat.name === "result" && (repeat.passed || repeat.tries >= 2));
+  // Bumped by every repeat step; results of an older step are then ignored.
+  const genRef = useRef(0);
+  // Cleared once the learner turns to something else (details, Nesouhlasím…): no more automatic steps.
+  const autoRef = useRef(true);
+  const triesRef = useRef(0);
+  const cueEndsAtRef = useRef<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const onNextRef = useRef(props.onNext);
+  useEffect(() => {
+    onNextRef.current = props.onNext;
+  });
 
-  async function checkRepeat(said: string) {
-    setRepeat({ name: "checking" });
+  const done = repeat.name === "result" && repeat.passed;
+  const canContinue = excluded || !grade || !mustRepeat || done || tries >= MAX_REPEAT_TRIES || repeat.name === "micError";
+
+  const goNext = useCallback(() => {
+    genRef.current++;
+    autoRef.current = false;
+    stopSpeaking();
+    cancelRecorder();
+    onNextRef.current();
+  }, [cancelRecorder]);
+
+  // --- the repeat -------------------------------------------------------------
+  async function startRepeat() {
+    const gen = ++genRef.current;
+    stopSpeaking();
+    setPlaying(false);
     try {
-      const r = await postJson<{ passed: boolean }>(`/api/attempts/${result.attemptId}/repeat`, { text: said, target });
-      setRepeat({ name: "result", passed: r.passed, said, tries: tries + 1 });
+      await recorder.start({
+        // The repeat (unlike the answer) ends on its own after a short pause.
+        onSpeechEnd: (event) => {
+          if (gen === genRef.current) void stopRepeat(event);
+        },
+      });
     } catch {
-      setRepeat({ name: "result", passed: false, said, tries: tries + 1 });
-    }
-  }
-
-  async function toggleRepeatRecording() {
-    if (repeat.name === "recording") {
-      const rec = await recorder.stop();
-      if (!rec) return;
-      setRepeat({ name: "checking" });
-      try {
-        const t = await transcribe(rec.blob, rec.mimeType);
-        await checkRepeat(t.text);
-      } catch {
-        setRepeat({ name: "result", passed: false, said: "", tries: tries + 1 });
-      }
+      // Without a microphone the repeat cannot happen: say so and let the user go on.
+      setRepeat({ name: "micError" });
       return;
     }
+    if (gen !== genRef.current) {
+      recorder.cancel();
+      return;
+    }
+    playCue("start");
+    setRepeat({ name: "recording" });
+  }
+
+  async function stopRepeat(event?: SpeechEndEvent) {
+    const gen = ++genRef.current;
+    const rec = await recorder.stop();
+    if (!rec) return;
+    playCue("stop");
+    if (event === "no_speech") {
+      setRepeat({ name: "noSpeech" });
+      return;
+    }
+    setRepeat({ name: "checking" });
+    let said: string | null;
     try {
-      await recorder.start();
-      setRepeat({ name: "recording" });
+      said = (await transcribe(rec.blob, rec.mimeType)).text.trim();
     } catch {
-      // Without a microphone the mandatory repeat cannot happen: say so and let the user go on.
-      setRepeat({ name: "micError" });
+      said = null;
+    }
+    if (gen !== genRef.current) return;
+    if (said === "") {
+      setRepeat({ name: "noSpeech" });
+      return;
+    }
+    await checkRepeat(said ?? "", gen);
+  }
+
+  async function checkRepeat(said: string, gen = ++genRef.current) {
+    setRepeat({ name: "checking" });
+    let passed = false;
+    if (said) {
+      try {
+        passed = (await postJson<{ passed: boolean }>(`/api/attempts/${result.attemptId}/repeat`, { text: said, target })).passed;
+      } catch {
+        passed = false;
+      }
+    }
+    if (gen !== genRef.current) return;
+    const n = ++triesRef.current;
+    setTries(n);
+    setRepeat({ name: "result", passed, said });
+    if (passed) {
+      playCue("repeatOk");
+      if (autoRef.current) setAutoNext(REPEAT_ADVANCE_MS);
+      return;
+    }
+    await wait(playCue("fail"));
+    // Hands-free: the second try starts on its own as well.
+    if (n < MAX_REPEAT_TRIES && inputMode === "voice" && autoRef.current && getSettings().autoRecordRepeat && gen === genRef.current) {
+      await wait(400);
+      if (gen === genRef.current && autoRef.current) await autoRepeat();
     }
   }
 
-  // The repeat recording also stops on its own.
-  const toggleRef = useRef(toggleRepeatRecording);
+  /** Reads the target aloud (if on), then records the repeat (if on). */
+  async function autoRepeat() {
+    const gen = genRef.current;
+    const settings = getSettings();
+    if (settings.autoPlayTarget && ttsSupported()) {
+      setRepeat({ name: "listening" });
+      setPlaying(true);
+      await speak(target);
+      setPlaying(false);
+      if (gen !== genRef.current) return; // the learner started the repeat by hand
+      if (!autoRef.current) {
+        setRepeat({ name: "idle" });
+        return;
+      }
+    }
+    if (settings.autoRecordRepeat) await startRepeat();
+    else setRepeat({ name: "idle" });
+  }
+
+  async function togglePlay() {
+    if (playing) {
+      stopSpeaking();
+      return;
+    }
+    if (repeat.name === "recording" || repeat.name === "checking") return;
+    setPlaying(true);
+    await speak(target);
+    setPlaying(false);
+  }
+
+  // Verdict tone, then (voice) the target read aloud and the repeat recorded – or, when the
+  // answer was correct and natural, the next item after a moment.
+  const hasGrade = !!grade;
   useEffect(() => {
-    toggleRef.current = toggleRepeatRecording;
+    if (!hasGrade) return;
+    let cancelled = false;
+    if (cueEndsAtRef.current === null) {
+      const cue = !result.passed ? "fail" : result.onTime === false ? "passSlow" : "pass";
+      cueEndsAtRef.current = performance.now() + playCue(cue);
+    }
+    (async () => {
+      await wait(Math.max(0, cueEndsAtRef.current! - performance.now()) + 150);
+      if (cancelled || !autoRef.current) return;
+      if (!mustRepeat) setAutoNext(CLEAN_ADVANCE_MS);
+      else if (inputMode === "voice") await autoRepeat();
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Once per graded attempt; a changed grade (Nesouhlasím) is the learner's own action.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result.attemptId, hasGrade]);
+
+  // The automatic move to the next item; any other interaction stops it.
+  useEffect(() => {
+    if (autoNext === null) return;
+    const t = setTimeout(goNext, autoNext);
+    const stop = (e: Event) => {
+      if (e instanceof KeyboardEvent && isPrimaryKey(e)) return; // the main action handles it
+      autoRef.current = false;
+      setAutoNext(null);
+    };
+    window.addEventListener("pointerdown", stop, true);
+    window.addEventListener("keydown", stop, true);
+    window.addEventListener("wheel", stop, true);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("pointerdown", stop, true);
+      window.removeEventListener("keydown", stop, true);
+      window.removeEventListener("wheel", stop, true);
+    };
+  }, [autoNext, goNext]);
+
+  // The repeat recording also stops on its own after a while.
+  const stopRef = useRef(stopRepeat);
+  useEffect(() => {
+    stopRef.current = stopRepeat;
   });
   useEffect(() => {
     if (repeat.name !== "recording") return;
-    const t = setTimeout(() => toggleRef.current(), MAX_REPEAT_RECORDING_MS);
+    const t = setTimeout(() => void stopRef.current(), MAX_REPEAT_RECORDING_MS);
     return () => clearTimeout(t);
   }, [repeat.name]);
 
+  /** The learner turned to something else: stop reading, listening and moving on by itself. */
+  function turnAside() {
+    autoRef.current = false;
+    setAutoNext(null);
+    stopSpeaking();
+    setPlaying(false);
+    if (repeat.name === "recording") {
+      genRef.current++;
+      recorder.cancel();
+      setRepeat({ name: "idle" });
+    } else if (repeat.name === "listening") {
+      // Some engines never report the end of a cancelled utterance: don't wait for it.
+      setRepeat({ name: "idle" });
+    }
+  }
+
   async function exclude() {
+    turnAside();
     setExcludeError(null);
     try {
       await postJson(`/api/attempts/${result.attemptId}/exclude`);
@@ -550,6 +808,7 @@ function FeedbackView(props: {
   }
 
   async function disagree() {
+    turnAside();
     setDispute({ state: "loading" });
     try {
       const r = await postJson<{ grade: Grade; passed: boolean; onTime: boolean }>(`/api/attempts/${result.attemptId}/dispute`);
@@ -576,167 +835,288 @@ function FeedbackView(props: {
     }
   }
 
-  const passed = result.passed;
+  // Space / Enter: the one thing to do next.
+  let primary: (() => void) | null = null;
+  if (excluded) primary = props.onRetryItem;
+  else if (canContinue) primary = goNext;
+  else if (inputMode === "voice") {
+    if (repeat.name === "recording") primary = () => void stopRepeat();
+    else if (repeat.name !== "checking") primary = () => void startRepeat();
+  } else primary = () => inputRef.current?.focus();
+  usePrimaryKey(primary);
+
+  const detailsToggle = () => {
+    if (!detailsOpen) turnAside();
+    setDetailsOpen(!detailsOpen);
+  };
+  const voiceRepeat = grade && showTarget && !excluded && mustRepeat && inputMode === "voice";
 
   return (
-    <div className="flex flex-1 flex-col pt-8 sm:pt-10">
-      {grade ? (
-        <div className="border-b border-line pb-5">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <Verdict passed={passed} onTime={result.onTime} grade={grade} />
-            <SpeedLine metrics={result.metrics} item={item} inputMode={inputMode} />
-          </div>
-          {dispute.state === "done" && (
-            <p className="mt-2 text-[13px] text-muted">Druhý názor (silnější model). Původní hodnocení je uložené ve sporech.</p>
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3 pt-3 sm:gap-6 sm:pt-10">
+      <div>
+        <PromptLine item={item} />
+        <div className="mt-2">
+          {grade ? (
+            <>
+              <Verdict passed={result.passed} onTime={result.onTime} />
+              <MeaningNote grade={grade} />
+              {dispute.state === "done" && <p className="mt-1 text-[13px] text-muted">Druhý názor (silnější model).</p>}
+            </>
+          ) : (
+          <>
+            <p className="font-serif text-2xl">Hodnocení se nepovedlo</p>
+            <p className="mt-1 text-sm text-bad">{result.gradingError}</p>
+            <button
+              type="button"
+              onClick={retryGrading}
+              disabled={retrying}
+              className="mt-3 min-h-11 text-sm font-semibold text-accent underline underline-offset-4"
+            >
+              {retrying ? "Hodnotím…" : "Zkusit ohodnotit znovu"}
+            </button>
+          </>
           )}
         </div>
-      ) : (
-        <div className="border-b border-line pb-5">
-          <p className="font-serif text-2xl">Hodnocení se nepovedlo</p>
-          <p className="mt-1 text-sm text-bad">{result.gradingError}</p>
-          <button
-            type="button"
-            onClick={retryGrading}
-            disabled={retrying}
-            className="mt-3 min-h-11 text-sm font-semibold text-accent underline underline-offset-4"
-          >
-            {retrying ? "Hodnotím…" : "Zkusit ohodnotit znovu"}
-          </button>
-        </div>
-      )}
-
-      {props.autoStopped && (
-        <div className="mt-4">
-          <AutoStopNote />
-        </div>
-      )}
-      {result.metrics.retried && (
-        <p className="mt-3 text-[13px] text-muted">Opakovaný pokus: rychlost se do statistik nepočítá.</p>
-      )}
+        {props.autoStopped && (
+          <div className="mt-2">
+            <AutoStopNote />
+          </div>
+        )}
+      </div>
 
       {excluded && (
-        <div className="mt-5 rounded-lg bg-wash p-4 text-sm">
+        <div className="rounded-lg bg-wash p-3 text-sm">
           Pokus je vyřazený ze statistik.{" "}
-          <button type="button" onClick={props.onRetryItem} className="font-semibold text-accent underline underline-offset-4">
+          <button type="button" data-primary onClick={props.onRetryItem} className="font-semibold text-accent underline underline-offset-4">
             Nahrát znovu
           </button>
         </div>
       )}
 
-      <div className="mt-6 flex flex-1 flex-col gap-8 sm:flex-row sm:gap-14">
-        <div className="flex flex-col gap-6 sm:flex-[1.4]">
-          {grade ? (
-            <GradeBody grade={grade} responseText={text} />
-          ) : (
-            <div>
-              <p className="cap mb-1">Co jsi řekl</p>
-              <p className="font-serif text-2xl leading-relaxed">{text}</p>
-            </div>
-          )}
-        </div>
-        <aside className="sm:flex-1 sm:border-l sm:border-line sm:pl-10">
-          <GradeAside grade={grade} item={item} />
-        </aside>
-      </div>
+      <SaidLine text={text} grade={grade} typed={inputMode === "text"} />
 
-      {/* Repeat step */}
-      {grade && !excluded && (
-        <div className="mt-8 border-t border-line pt-5">
-          <p className="cap mb-1">{hadErrors ? "Teď to řekni správně" : "Zopakuj si to nahlas (nepovinné)"}</p>
-          <p className="font-serif text-lg leading-snug sm:text-xl">{target}</p>
-          {repeat.name === "micError" && (
-            <p className="mt-2 text-sm text-err">Mikrofon se nepodařilo spustit. Zkus to znovu, nebo pokračuj dál.</p>
-          )}
-          {repeat.name === "result" && (
-            <p className={`mt-2 text-sm ${repeat.passed ? "text-ok" : "text-err"}`}>
-              {repeat.passed ? "✓ Sedí." : repeat.tries >= 2 ? "Pořád to nesedí – můžeš pokračovat." : "Ještě to nesedí, zkus to znovu."}
-              {repeat.said && (
-                <span className="text-muted">
-                  {" "}
-                  {inputMode === "voice" ? "Slyšel jsem" : "Napsal jsi"}: „{repeat.said}“
-                </span>
-              )}
-            </p>
-          )}
-          {inputMode === "voice" ? (
-            !(repeat.name === "result" && repeat.passed) && (
+      {grade && showTarget && !excluded && (
+        <section className="border-t border-line pt-2.5 sm:pt-5">
+          <p className="cap mb-1">Řekni to takhle</p>
+          {/* The play button sits after the last word, so the sentence gets the full width. */}
+          <p className="font-serif text-[20px] leading-[1.3] text-ink sm:text-[32px]">
+            {target}
+            {ttsSupported() && (
               <button
                 type="button"
-                onClick={toggleRepeatRecording}
-                disabled={repeat.name === "checking"}
-                className={`mt-4 h-14 w-full rounded-full px-8 text-base font-semibold sm:w-auto ${
-                  repeat.name === "recording" ? "bg-ink text-white" : "bg-accent text-white"
-                } disabled:opacity-60`}
+                onClick={togglePlay}
+                aria-label={playing ? "Zastavit přehrávání" : "Přehrát větu"}
+                className="relative -my-2 ml-2 inline-flex h-10 w-10 items-center justify-center rounded-full border border-line-strong align-middle text-accent after:absolute after:-inset-1 sm:h-11 sm:w-11"
               >
-                {repeat.name === "recording"
-                  ? "Hotovo ■"
-                  : repeat.name === "checking"
-                    ? "Kontroluji…"
-                    : repeat.name === "result" || repeat.name === "micError"
-                      ? "Zkusit znovu"
-                      : "Řekni to znovu, správně"}
-              </button>
-            )
-          ) : (
-            !(repeat.name === "result" && repeat.passed) && (
-              <form
-                className="mt-3 flex flex-col gap-3 sm:flex-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (typed.trim()) checkRepeat(typed.trim());
-                }}
-              >
-                <label htmlFor="repeat" className="sr-only">
-                  Napiš opravenou větu
-                </label>
-                <input
-                  id="repeat"
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                  onPaste={(e) => e.preventDefault()}
-                  autoComplete="off"
-                  className="h-12 flex-1 border-b border-line-strong bg-transparent font-serif text-lg outline-none focus:border-accent"
-                  placeholder="Napiš opravenou větu"
-                />
-                <button type="submit" className="h-12 rounded-full bg-accent px-6 font-semibold text-white">
-                  Zkontrolovat
-                </button>
-              </form>
-            )
-          )}
-        </div>
-      )}
-
-      <div className="pb-safe mt-8 flex flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:gap-6">
-        {grade && !excluded && (
-          <div className="flex justify-center gap-6 sm:justify-start">
-            <button
-              type="button"
-              onClick={disagree}
-              disabled={dispute.state === "loading" || dispute.state === "done"}
-              className="min-h-11 text-[13px] text-muted disabled:opacity-60"
-            >
-              {dispute.state === "loading" ? "Posuzuji znovu…" : dispute.state === "done" ? "Posouzeno znovu" : "Nesouhlasím"}
-            </button>
-            {inputMode === "voice" && (
-              <button type="button" onClick={exclude} className="min-h-11 text-[13px] text-muted">
-                Tohle jsem neřekl
+                {playing ? <span className="h-3 w-3 rounded-[2px] bg-current" /> : <SpeakerIcon />}
               </button>
             )}
-          </div>
-        )}
+          </p>
+          {mustRepeat &&
+            (inputMode === "voice" ? (
+              <VoiceRepeatStatus state={repeat} tries={tries} />
+            ) : (
+              <TextRepeat
+                state={repeat}
+                tries={tries}
+                typed={typed}
+                inputRef={inputRef}
+                onType={setTyped}
+                onCheck={(said) => void checkRepeat(said)}
+                onEmptySubmit={canContinue ? goNext : null}
+              />
+            ))}
+        </section>
+      )}
+
+      <Details open={detailsOpen} grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} />
+
+      <div className="pb-safe mt-auto flex flex-col gap-1">
+        <div className="flex items-center gap-x-4 whitespace-nowrap">
+          <DetailsToggle open={detailsOpen} onToggle={detailsToggle} />
+          <span className="flex-1" />
+          {grade && !excluded && (
+            <>
+              <button
+                type="button"
+                onClick={disagree}
+                disabled={dispute.state === "loading" || dispute.state === "done"}
+                className="min-h-11 text-[13px] text-muted disabled:opacity-60"
+              >
+                {dispute.state === "loading" ? "Posuzuji znovu…" : dispute.state === "done" ? "Posouzeno znovu" : "Nesouhlasím"}
+              </button>
+              {inputMode === "voice" && (
+                <button type="button" onClick={exclude} className="min-h-11 text-[13px] text-muted">
+                  Tohle jsem neřekl
+                </button>
+              )}
+            </>
+          )}
+        </div>
         {dispute.state === "error" && <p className="text-xs text-bad">{dispute.message}</p>}
         {excludeError && <p className="text-xs text-bad">{excludeError}</p>}
-        <span className="hidden flex-1 sm:block" />
-        <button
-          type="button"
-          onClick={props.onNext}
-          disabled={!canContinue}
-          className="h-14 rounded-full border border-ink px-8 text-base font-semibold text-ink disabled:border-line-strong disabled:text-faint"
-        >
-          {props.timeUp ? "Dokončit session" : "Další věta →"}
-        </button>
+        {autoNext !== null && (
+          <p role="status" className="text-center text-[13px] text-muted sm:text-right">
+            Za chvilku další věta ·{" "}
+            <button type="button" className="underline underline-offset-4">
+              zůstat
+            </button>
+          </p>
+        )}
+        <div className="flex gap-3 sm:justify-end">
+          {voiceRepeat && (
+            <VoiceRepeatButton
+              state={repeat}
+              tries={tries}
+              primary={!canContinue}
+              level={recorder.level}
+              onStart={() => void startRepeat()}
+              onStop={() => void stopRepeat()}
+            />
+          )}
+          <button
+            type="button"
+            data-primary
+            onClick={goNext}
+            disabled={!canContinue}
+            className={`h-13 flex-1 rounded-full px-5 text-base font-semibold whitespace-nowrap sm:h-14 sm:flex-none sm:px-8 disabled:border-line-strong disabled:text-faint ${
+              canContinue && !excluded ? "border border-ink bg-ink text-white" : "border border-ink text-ink"
+            }`}
+          >
+            {props.timeUp ? "Dokončit session" : "Další věta →"}
+          </button>
+        </div>
       </div>
+    </div>
+  );
+}
+
+function VoiceRepeatStatus({ state, tries }: { state: RepeatState; tries: number }) {
+  const outOfTries = tries >= MAX_REPEAT_TRIES;
+  let status: ReactNode = null;
+  switch (state.name) {
+    case "idle":
+      status = "Teď to řekni nahlas.";
+      break;
+    case "listening":
+      status = "Poslouchej…";
+      break;
+    case "recording":
+      status = "Poslouchám… Až domluvíš, nahrávání skončí samo.";
+      break;
+    case "checking":
+      status = "Kontroluji…";
+      break;
+    case "noSpeech":
+      status = <span className="text-err">Nic jsem neslyšel. Zkus to znovu.</span>;
+      break;
+    case "micError":
+      status = <span className="text-err">Mikrofon se nepodařilo spustit. Zkus to znovu, nebo pokračuj dál.</span>;
+      break;
+    case "result":
+      status = (
+        <span className={state.passed ? "text-ok" : "text-err"}>
+          {state.passed ? "✓ Sedí." : outOfTries ? "Pořád to nesedí – můžeš pokračovat." : "Ještě to nesedí, zkus to znovu."}
+          {state.said && !state.passed && <span className="text-muted"> Slyšel jsem: „{state.said}“</span>}
+        </span>
+      );
+      break;
+  }
+  return (
+    <p role="status" className="mt-2.5 text-sm">
+      {status}
+    </p>
+  );
+}
+
+function VoiceRepeatButton(props: {
+  state: RepeatState;
+  tries: number;
+  primary: boolean;
+  level: number;
+  onStart: () => void;
+  onStop: () => void;
+}) {
+  const { state, tries } = props;
+  if (state.name === "result" && state.passed) return null;
+  return (
+    <button
+      type="button"
+      data-primary={props.primary || undefined}
+      onClick={state.name === "recording" ? props.onStop : props.onStart}
+      disabled={state.name === "checking"}
+      className={`relative h-13 flex-1 overflow-hidden rounded-full px-5 text-base font-semibold whitespace-nowrap sm:h-14 sm:flex-none sm:px-8 disabled:opacity-60 ${
+        state.name === "recording" ? "bg-ink text-white" : props.primary ? "bg-accent text-white" : "border border-line-strong text-ink"
+      }`}
+    >
+      {state.name === "recording" && (
+        <span aria-hidden="true" className="absolute inset-y-0 left-0 bg-white/15" style={{ width: `${Math.round(props.level * 100)}%` }} />
+      )}
+      <span className="relative">
+        {state.name === "recording"
+          ? "Hotovo ■"
+          : state.name === "checking"
+            ? "Kontroluji…"
+            : state.name === "listening"
+              ? "Nahrát hned"
+              : tries === 0 && state.name === "idle"
+                ? "Nahrát"
+                : "Zkusit znovu"}
+      </span>
+    </button>
+  );
+}
+
+function TextRepeat(props: {
+  state: RepeatState;
+  tries: number;
+  typed: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  /** Enter on an empty field moves on once the learner may continue. */
+  onEmptySubmit: (() => void) | null;
+  onType: (s: string) => void;
+  onCheck: (said: string) => void;
+}) {
+  const { state, tries, typed, inputRef, onEmptySubmit, onType, onCheck } = props;
+  const passed = state.name === "result" && state.passed;
+  return (
+    <div className="mt-2">
+      {!passed && (
+        <form
+          className="flex gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed.trim()) onCheck(typed.trim());
+            else onEmptySubmit?.();
+          }}
+        >
+          <label htmlFor="repeat" className="sr-only">
+            Napiš tu větu
+          </label>
+          <input
+            id="repeat"
+            ref={inputRef}
+            autoFocus
+            value={typed}
+            onChange={(e) => onType(e.target.value)}
+            onPaste={(e) => e.preventDefault()}
+            autoComplete="off"
+            autoCapitalize="sentences"
+            spellCheck={false}
+            className="h-11 min-w-0 flex-1 border-b border-line-strong bg-transparent font-serif text-lg outline-none focus:border-accent"
+            placeholder="Napiš tu větu"
+          />
+          <button type="submit" disabled={state.name === "checking"} className="h-11 shrink-0 rounded-full bg-accent px-5 font-semibold text-white disabled:opacity-60">
+            {state.name === "checking" ? "Kontroluji…" : "Zkontrolovat"}
+          </button>
+        </form>
+      )}
+      {state.name === "result" && (
+        <p role="status" className={`mt-2 text-sm ${state.passed ? "text-ok" : "text-err"}`}>
+          {state.passed ? "✓ Sedí." : tries >= MAX_REPEAT_TRIES ? "Pořád to nesedí – můžeš pokračovat." : "Ještě to nesedí, zkus to znovu."}
+          {!state.passed && state.said && <span className="text-muted"> Napsal jsi: „{state.said}“</span>}
+        </p>
+      )}
     </div>
   );
 }

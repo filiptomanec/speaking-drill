@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Drill } from "@/components/trainer/drill";
+import { CLEAN_ADVANCE_MS, Drill, REPEAT_ADVANCE_MS } from "@/components/trainer/drill";
+import { updateSettings } from "@/components/trainer/settings";
+import { cueMs } from "@/components/trainer/sounds";
 import { MAX_RECORDING_MS } from "@/lib/config";
-import { deferred, fakeRecorder, grade, item, mockFetch, result } from "./utils";
+import type { GradeError } from "@/lib/types";
+import { deferred, fakeRecorder, grade, installFakeAudio, installFakeSpeech, item, mockFetch, result } from "./utils";
 
 let now = 1000;
 beforeEach(() => {
@@ -30,12 +33,31 @@ function renderDrill(over: Partial<Parameters<typeof Drill>[0]> = {}) {
     onEnd: vi.fn(),
     ...over,
   };
-  render(<Drill {...props} />);
-  return props;
+  const view = render(<Drill {...props} />);
+  return Object.assign(props, { rerender: (more: Partial<typeof props>) => view.rerender(<Drill {...props} {...more} />) });
 }
 
+const err = (span: string, severity: GradeError["severity"] = "noticeable", correction = `${span}!`): GradeError => ({
+  span,
+  category: "article",
+  severity,
+  correction,
+  explanation_cs: `vysvětlení ${span}`,
+});
+
+/** Typing an answer without user-event (works under fake timers). */
+async function typeAnswer(text = "We won't make it") {
+  const box = screen.getByLabelText("Tvoje odpověď anglicky");
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await act(async () => {});
+}
+
+const TARGET = "We will not make it by Friday, sorry.";
+const withErrors = grade({ errors: [err("won't", "noticeable", "will not")], target_sentence: TARGET });
+
 describe("typing", () => {
-  it("blocks paste, measures first key and total time, and shows the reference while grading", async () => {
+  it("blocks paste, measures first key and total time; no example sentence while grading", async () => {
     const pending = deferred<unknown>();
     const { calls } = mockFetch({ "/api/attempts": () => pending.promise });
     renderDrill();
@@ -61,9 +83,9 @@ describe("typing", () => {
       retried: false,
       typing: { firstKeyMs: 1500, totalMs: 6000, pasteBlocked: 1, keystrokes: "We won't make it".length + 1 },
     });
-    // Reference answer right away, verdict after grading.
     expect(screen.getByText("Hodnotím…")).toBeInTheDocument();
-    expect(screen.getByText("We won't make it by Friday.")).toBeInTheDocument();
+    // One sentence at a time: the colleague's example is not shown while waiting any more.
+    expect(screen.queryByText("We won't make it by Friday.")).not.toBeInTheDocument();
     await act(async () => pending.resolve(result()));
     expect(await screen.findByText("Splněno")).toBeInTheDocument();
   });
@@ -92,33 +114,160 @@ describe("typing", () => {
   });
 });
 
-describe("feedback step", () => {
-  it("with real errors you must repeat the sentence before moving on (text)", async () => {
-    const g = grade({ errors: [{ span: "won't", category: "tense", severity: "noticeable", correction: "will not", explanation_cs: "x" }] });
-    mockFetch({ "/api/attempts": () => result({ grade: g }), "/api/attempts/att-1/repeat": (b) => ({ passed: (b as { text: string }).text === g.minimal_correction }) });
+describe("the result screen", () => {
+  it("shows one target sentence, at most two struck mistakes, and keeps the rest under Podrobnosti", async () => {
+    const g = grade({
+      errors: [err("We", "cosmetic"), err("won't", "noticeable", "will not"), err("make", "blocks_understanding", "manage")],
+      target_sentence: TARGET,
+      natural_idiomatic: "Friday's off the table, sorry.",
+      meaning: "partial",
+      meaning_note_cs: "Chybí omluva.",
+    });
+    mockFetch({ "/api/attempts": () => result({ grade: g, passed: false, onTime: false }) });
+    renderDrill();
+    await typeAnswer("We won't make it");
+
+    expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
+    expect(screen.getByText("Chybí omluva.")).toBeInTheDocument();
+    const said = screen.getByText("Napsal jsi").nextElementSibling as HTMLElement;
+    // The two worst ones (not the cosmetic "We"), in sentence order.
+    expect([...said.querySelectorAll(".line-through")].map((s) => s.textContent)).toEqual(["won't", "make"]);
+    expect(screen.getByText("Řekni to takhle")).toBeInTheDocument();
+    expect(screen.getAllByText(TARGET)).toHaveLength(1);
+    expect(screen.queryByText("make it by Friday")).not.toBeInTheDocument(); // the tip waits under Podrobnosti
+    // What he answered to stays on screen.
+    expect(screen.getByText(item().prompt)).toBeInTheDocument();
+    // No second "corrected" block, no other variants up front.
+    for (const gone of ["Tvoje věta opravená", "Jednodušeji", "Idiomatičtěji", "Friday's off the table, sorry.", "We won't make it by Friday.", "vysvětlení won't"]) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText(/první úhoz/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    expect(screen.getByText("Friday's off the table, sorry.")).toBeInTheDocument();
+    expect(screen.getByText("We won't make it by Friday.")).toBeInTheDocument();
+    expect(screen.getByText("vysvětlení We")).toBeInTheDocument();
+    expect(screen.getByText(/první úhoz 1,5 s/)).toBeInTheDocument();
+    expect(screen.getByText("make it by Friday")).toBeInTheDocument();
+  });
+
+  it("with real errors you must repeat the target; a match moves on by itself after a second", async () => {
+    mockFetch({
+      "/api/attempts": () => result({ grade: withErrors }),
+      "/api/attempts/att-1/repeat": (b) => ({ passed: (b as { text: string; target: string }).text === TARGET }),
+    });
     const props = renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     const next = await screen.findByRole("button", { name: "Další věta →" });
     expect(next).toBeDisabled();
-    expect(screen.getByText("Teď to řekni správně")).toBeInTheDocument();
+    const field = screen.getByLabelText("Napiš tu větu");
+    await waitFor(() => expect(field).toHaveFocus());
 
-    await user.type(screen.getByLabelText("Napiš opravenou větu"), "wrong{Enter}");
+    await user.type(field, "wrong{Enter}");
     expect(await screen.findByText(/Ještě to nesedí/)).toBeInTheDocument();
     expect(next).toBeDisabled();
-    await user.clear(screen.getByLabelText("Napiš opravenou větu"));
-    await user.type(screen.getByLabelText("Napiš opravenou větu"), `${g.minimal_correction}{Enter}`);
-    expect(await screen.findByText(/Sedí/)).toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, `${TARGET}{Enter}`);
+    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
     expect(next).toBeEnabled();
-    await user.click(next);
-    expect(props.onNext).toHaveBeenCalled();
+    expect(props.onNext).not.toHaveBeenCalled();
+    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
+  });
+
+  it("after two failed repeats you may continue; Enter on the empty field moves on", async () => {
+    const { calls } = mockFetch({ "/api/attempts": () => result({ grade: withErrors }), "/api/attempts/att-1/repeat": () => ({ passed: false }) });
+    const props = renderDrill();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
+    const field = await screen.findByLabelText("Napiš tu větu");
+    await user.type(field, "one{Enter}");
+    await screen.findByText(/Ještě to nesedí/);
+    await user.clear(field);
+    await user.type(field, "two{Enter}");
+    expect(await screen.findByText(/Pořád to nesedí – můžeš pokračovat/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+    expect(calls.filter((c) => c.url.endsWith("/repeat")).map((c) => c.body)).toEqual([
+      { text: "one", target: TARGET },
+      { text: "two", target: TARGET },
+    ]);
+    await user.clear(field);
+    await user.type(field, "{Enter}");
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("a correct, natural answer skips the repeat and moves on by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mockFetch({ "/api/attempts": () => result() });
+    const props = renderDrill();
+    await typeAnswer("We won't make it by Friday.");
+    expect(screen.getByText("Splněno")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Napiš tu větu")).not.toBeInTheDocument();
+    // Identical to the answer: no "Řekni to takhle" either.
+    expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(screen.getByText(/Za chvilku další věta/)).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS - 100));
+    expect(props.onNext).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("the clock ticking (a new recorder object and props each second) does not restart the automatic move", async () => {
+    // Regression: useRecorder returns a new object on every render, so the timer restarted
+    // with every tick of the session clock and never fired.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mockFetch({ "/api/attempts": () => result() });
+    const props = renderDrill();
+    await typeAnswer("We won't make it by Friday.");
+    await act(async () => vi.advanceTimersByTime(200));
+    for (let s = 0; s < 3; s++) {
+      props.rerender({ recorder: { ...props.recorder }, timeLeft: `4:5${s}`, onNext: props.onNext });
+      await act(async () => vi.advanceTimersByTime(1000));
+    }
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("any interaction stops the automatic move; Space still moves on", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mockFetch({ "/api/attempts": () => result() });
+    const props = renderDrill();
+    await typeAnswer("We won't make it by Friday.");
+    await act(async () => vi.advanceTimersByTime(200));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByText(/Za chvilku další věta/)).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
+    expect(props.onNext).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("opening Podrobnosti stops the automatic move", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mockFetch({ "/api/attempts": () => result() });
+    const props = renderDrill();
+    await typeAnswer("We won't make it by Friday.");
+    await act(async () => vi.advanceTimersByTime(200));
+    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
+    expect(props.onNext).not.toHaveBeenCalled();
+  });
+
+  it("Enter outside a text field is the main action too", async () => {
+    mockFetch({ "/api/attempts": () => result({ grade: withErrors }), "/api/attempts/att-1/repeat": () => ({ passed: false }) });
+    renderDrill();
+    await typeAnswer();
+    const field = await screen.findByLabelText("Napiš tu větu");
+    field.blur();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(field).toHaveFocus(); // the repeat is still due: the main action is to type it
   });
 
   it("Nesouhlasím shows the second opinion; a failed grading can be retried", async () => {
     mockFetch({
       "/api/attempts": () => result({ grade: null, passed: null, onTime: null, gradingError: "Hodnotitel selhal" }),
       "/api/attempts/att-1/grade": () => ({ grade: grade(), passed: true, onTime: true, gradingError: null }),
-      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning_note_cs: "Druhý názor sedí." }), passed: true }),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning: "minor_shift", meaning_note_cs: "Druhý názor sedí." }), passed: true }),
     });
     renderDrill();
     const user = userEvent.setup();
@@ -133,25 +282,20 @@ describe("feedback step", () => {
 });
 
 describe("after Nesouhlasím (regression: the old verdict kept driving the screen)", () => {
-  const noticeable = grade({
-    errors: [{ span: "won't", category: "tense", severity: "noticeable", correction: "will not", explanation_cs: "x" }],
-  });
-
   it("a second opinion that passes lifts the mandatory repeat", async () => {
     mockFetch({
-      "/api/attempts": () => result({ grade: grade({ ...noticeable, meaning: "partial" }), passed: false, onTime: false }),
-      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning_note_cs: "Druhý názor: v pořádku." }), passed: true, onTime: true }),
+      "/api/attempts": () => result({ grade: grade({ ...withErrors, meaning: "partial" }), passed: false, onTime: false }),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning: "minor_shift", meaning_note_cs: "Druhý názor: v pořádku." }), passed: true, onTime: true }),
     });
     renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
-
     await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Druhý názor: v pořádku.")).toBeInTheDocument();
     expect(screen.getByText("Splněno")).toBeInTheDocument();
-    expect(screen.getByText("Zopakuj si to nahlas (nepovinné)")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Napiš tu větu")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
   });
 
@@ -165,13 +309,13 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     await user.click(await screen.findByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Posouzeno znovu")).toBeInTheDocument();
-    expect(screen.getByText("ale pomalu")).toBeInTheDocument();
+    expect(screen.getByText("· pomalu")).toBeInTheDocument();
   });
 
   it("a second opinion that fails makes the repeat mandatory", async () => {
     mockFetch({
       "/api/attempts": () => result(),
-      "/api/attempts/att-1/dispute": () => ({ grade: grade({ ...noticeable, meaning: "partial" }), passed: false, onTime: false }),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ ...withErrors, meaning: "partial" }), passed: false, onTime: false }),
     });
     renderDrill();
     const user = userEvent.setup();
@@ -179,7 +323,8 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     expect(await screen.findByRole("button", { name: "Další věta →" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
-    expect(screen.getByText("Teď to řekni správně")).toBeInTheDocument();
+    expect(screen.getByText("Řekni to takhle")).toBeInTheDocument();
+    expect(screen.getByLabelText("Napiš tu větu")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
   });
 
@@ -198,21 +343,24 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
 });
 
 describe("voice", () => {
-  it("while the question is read out, the button skips the reading and recording starts (regression: it did nothing)", async () => {
-    const spoken: { onend: (() => void) | null; onerror: (() => void) | null }[] = [];
-    vi.stubGlobal(
-      "SpeechSynthesisUtterance",
-      class {
-        onend: (() => void) | null = null;
-        onerror: (() => void) | null = null;
-        constructor(public text: string) {}
+  const word = (w: string, start: number) => ({ word: w, start, end: start + 0.2, confidence: 1 });
+
+  /** Transcripts in order: the answer, then each repeat. */
+  function voiceRoutes(opts: { repeats?: string[]; repeatPasses?: (text: string) => boolean; grade?: ReturnType<typeof grade>; passed?: boolean } = {}) {
+    const transcripts = ["we wont make it", ...(opts.repeats ?? [])];
+    return mockFetch({
+      "/api/transcribe": () => {
+        const text = transcripts.shift() ?? "";
+        return { text, words: text ? text.split(" ").map((w, i) => word(w, 0.5 + i * 0.3)) : [] };
       },
-    );
-    vi.stubGlobal("speechSynthesis", {
-      getVoices: () => [],
-      speak: (u: (typeof spoken)[number]) => spoken.push(u),
-      cancel: () => spoken.forEach((u) => u.onerror?.()), // browsers end a cancelled utterance with an error
+      "/api/attempts": () => result({ grade: opts.grade ?? withErrors, passed: opts.passed ?? true }),
+      "/api/attempts/att-1/repeat": (b) => ({ passed: (opts.repeatPasses ?? ((t) => t === TARGET))((b as { text: string }).text) }),
+      "/api/attempts/att-1/exclude": () => ({ ok: true }),
     });
+  }
+
+  it("while the question is read out, the button skips the reading and recording starts (regression: it did nothing)", async () => {
+    installFakeSpeech();
     mockFetch({});
     const recorder = fakeRecorder();
     renderDrill({ inputMode: "voice", recorder, item: item({ mode: "quick_answer", prompt: "What did you work on yesterday?" }) });
@@ -224,29 +372,165 @@ describe("voice", () => {
     expect(await screen.findByRole("button", { name: "Ukončit nahrávání" })).toBeInTheDocument();
   });
 
-  it("a microphone that fails on the repeat says so and lets you go on (regression: stuck)", async () => {
-    mockFetch({
-      "/api/transcribe": () => ({ text: "we will not make it", words: [{ word: "we", start: 0.5, end: 0.7, confidence: 1 }] }),
-      "/api/attempts": () =>
-        result({ grade: grade({ errors: [{ span: "x", category: "other", severity: "noticeable", correction: "y", explanation_cs: "" }] }) }),
-    });
+  it("hands-free: verdict tone → target read aloud → beep → the repeat ends on a pause → match → next item", async () => {
+    const speech = installFakeSpeech();
+    const audio = installFakeAudio();
+    const { calls } = voiceRoutes({ repeats: [TARGET] });
+    const recorder = fakeRecorder();
+    const props = renderDrill({ inputMode: "voice", recorder });
+
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(1));
+    // The answer itself never ends on a pause (thinking pauses are measured).
+    expect(recorder.lastStartOptions?.onSpeechEnd).toBeUndefined();
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    expect(await screen.findByText("Splněno")).toBeInTheDocument();
+
+    // The target is read aloud, then the repeat records by itself.
+    await waitFor(() => expect(speech.spoken.map((u) => u.text)).toEqual([TARGET]));
+    expect(screen.getByText("Poslouchej…")).toBeInTheDocument();
+    expect(recorder.start).toHaveBeenCalledTimes(1);
+    act(() => speech.finishAll());
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
+    expect(recorder.lastStartOptions?.onSpeechEnd).toBeTypeOf("function");
+    expect(await screen.findByText(/Až domluvíš, nahrávání skončí samo/)).toBeInTheDocument();
+
+    // A pause after speaking ends it; the transcript matches the target.
+    act(() => recorder.speechEnd("speech_end"));
+    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
+    expect(calls.find((c) => c.url.endsWith("/repeat"))?.body).toEqual({ text: TARGET, target: TARGET });
+    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
+
+    // Beep, click, verdict (passed), beep, click, repeat confirmation – in that order.
+    const freqs = audio.tones.map((t) => Math.round(t.freq));
+    expect(freqs).toEqual([880, 1500, 659, 988, 880, 1500, 1319]);
+  });
+
+  it("the beep is left out of the latency (anchors move past it)", async () => {
+    installFakeAudio();
+    const { calls } = voiceRoutes({ grade: grade(), passed: true });
+    const recorder = fakeRecorder();
+    recorder.start.mockImplementationOnce(async () => 1300); // recording starts 300 ms after the prompt
+    renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await screen.findByText("Splněno");
+    const body = calls.find((c) => c.url === "/api/attempts")?.body as { recordingOffsetMs: number };
+    expect(body.recordingOffsetMs).toBe(300 - cueMs("start"));
+  });
+
+  it("with sounds off nothing plays and the latency anchor stays put", async () => {
+    const audio = installFakeAudio();
+    updateSettings({ sounds: false });
+    const { calls } = voiceRoutes({ grade: grade(), passed: true });
+    const recorder = fakeRecorder();
+    recorder.start.mockImplementationOnce(async () => 1300);
+    renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await screen.findByText("Splněno");
+    expect((calls.find((c) => c.url === "/api/attempts")?.body as { recordingOffsetMs: number }).recordingOffsetMs).toBe(300);
+    expect(audio.tones).toEqual([]);
+    expect(audio.vibrate).not.toHaveBeenCalled();
+  });
+
+  it("two failed repeats: the second try starts by itself, then you may move on", async () => {
+    const speech = installFakeSpeech();
+    voiceRoutes({ repeats: ["nope", "still nope"], repeatPasses: () => false });
+    const recorder = fakeRecorder();
+    const props = renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await waitFor(() => expect(speech.spoken).toHaveLength(1));
+    act(() => speech.finishAll());
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
+    act(() => recorder.speechEnd());
+    expect(await screen.findByText(/Ještě to nesedí/)).toBeInTheDocument();
+    expect(screen.getByText(/Slyšel jsem: „nope“/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+
+    // Second try: read again, record again, by itself.
+    await waitFor(() => expect(speech.spoken).toHaveLength(1), { timeout: 2000 });
+    act(() => speech.finishAll());
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
+    act(() => recorder.speechEnd());
+    expect(await screen.findByText(/Pořád to nesedí – můžeš pokračovat/)).toBeInTheDocument();
+    const next = screen.getByRole("button", { name: "Další věta →" });
+    expect(next).toBeEnabled();
+    await new Promise((r) => setTimeout(r, 900));
+    expect(recorder.start).toHaveBeenCalledTimes(3); // no third automatic try
+    expect(props.onNext).not.toHaveBeenCalled(); // and no automatic move
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("nothing said on the repeat: says so, counts no try and waits", async () => {
+    voiceRoutes();
     const recorder = fakeRecorder();
     renderDrill({ inputMode: "voice", recorder });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
-    const next = await screen.findByRole("button", { name: "Další věta →" });
-    expect(next).toBeDisabled();
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2)); // no speech synthesis in jsdom: straight to recording
+    act(() => recorder.speechEnd("no_speech"));
+    expect(await screen.findByText("Nic jsem neslyšel. Zkus to znovu.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(recorder.start).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
+  });
 
-    recorder.start.mockRejectedValueOnce(new Error("NotAllowedError"));
-    await user.click(screen.getByRole("button", { name: "Řekni to znovu, správně" }));
+  it("with automatic reading and recording off, the repeat waits for the button or Space", async () => {
+    const speech = installFakeSpeech();
+    updateSettings({ autoPlayTarget: false, autoRecordRepeat: false });
+    voiceRoutes({ repeats: [TARGET] });
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    expect(await screen.findByRole("button", { name: "Nahrát" })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(speech.spoken).toHaveLength(0);
+    expect(recorder.start).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    await screen.findByRole("button", { name: "Hotovo ■" });
+    fireEvent.keyDown(document.body, { code: "Space", key: " " }); // Space ends the repeat by hand
+    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
+  });
+
+  it("the play button reads the target again", async () => {
+    const speech = installFakeSpeech();
+    updateSettings({ autoPlayTarget: false, autoRecordRepeat: false });
+    voiceRoutes();
+    renderDrill({ inputMode: "voice" });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Přehrát větu" }));
+    expect(speech.spoken.map((u) => u.text)).toEqual([TARGET]);
+    expect(screen.getByRole("button", { name: "Zastavit přehrávání" })).toBeInTheDocument();
+  });
+
+  it("opening Podrobnosti while the target is read stops the automatic recording", async () => {
+    const speech = installFakeSpeech();
+    voiceRoutes();
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await waitFor(() => expect(speech.spoken).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(recorder.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Nahrát" })).toBeInTheDocument();
+  });
+
+  it("a microphone that fails on the repeat says so and lets you go on (regression: stuck)", async () => {
+    voiceRoutes();
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder });
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(1));
+    recorder.start.mockRejectedValueOnce(new Error("NotAllowedError")); // the automatic repeat
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     expect(await screen.findByText(/Mikrofon se nepodařilo spustit/)).toBeInTheDocument();
-    expect(next).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument();
   });
 
   it("a failed Tohle jsem neřekl shows an error and keeps the attempt (regression: silently marked excluded)", async () => {
     mockFetch({
-      "/api/transcribe": () => ({ text: "something", words: [{ word: "something", start: 0.5, end: 0.7, confidence: 1 }] }),
+      "/api/transcribe": () => ({ text: "something", words: [word("something", 0.5)] }),
       "/api/attempts": () => result(),
       "/api/attempts/att-1/exclude": () => Response.json({ error: "db down" }, { status: 500 }),
     });
@@ -261,7 +545,7 @@ describe("voice", () => {
   it("stops a forgotten recording after the limit and says so", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     mockFetch({
-      "/api/transcribe": () => ({ text: "we will not make it by friday", words: [{ word: "we", start: 0.5, end: 0.7, confidence: 1 }] }),
+      "/api/transcribe": () => ({ text: "we will not make it by friday", words: [word("we", 0.5)] }),
       "/api/attempts": () => result(),
     });
     const recorder = fakeRecorder();
@@ -279,13 +563,13 @@ describe("voice", () => {
     expect(recorder.stop).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
     expect(await screen.findByText("Splněno")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Nahrávání se po 90 s zastavilo samo");
+    expect(screen.getByText(/Nahrávání se po 90 s zastavilo samo/)).toBeInTheDocument();
   });
 
   it("empty transcript → record again; the second try is marked as retried", async () => {
     let n = 0;
     const { calls } = mockFetch({
-      "/api/transcribe": () => (++n === 1 ? { text: " ", words: [] } : { text: "we will not make it", words: [{ word: "we", start: 0.5, end: 0.7, confidence: 1 }] }),
+      "/api/transcribe": () => (++n === 1 ? { text: " ", words: [] } : { text: "we will not make it", words: [word("we", 0.5)] }),
       // Like the real route: the retried flag comes back in the metrics.
       "/api/attempts": (b) => result({ metrics: { ...result().metrics, retried: (b as { retried: boolean }).retried } }),
     });
@@ -299,23 +583,24 @@ describe("voice", () => {
     await screen.findByText("Splněno");
     const attempt = calls.find((c) => c.url === "/api/attempts");
     expect(attempt?.body).toMatchObject({ inputMode: "voice", retried: true, responseText: "we will not make it" });
+    await user.click(screen.getByRole("button", { name: "Podrobnosti" }));
     expect(screen.getByText("Opakovaný pokus: rychlost se do statistik nepočítá.")).toBeInTheDocument();
   });
 
-  it("Tohle jsem neřekl excludes the attempt and offers to record again", async () => {
-    const { calls } = mockFetch({
-      "/api/transcribe": () => ({ text: "something I never said", words: [{ word: "something", start: 0.5, end: 0.7, confidence: 1 }] }),
-      "/api/attempts": () => result({ grade: grade({ errors: [{ span: "x", category: "other", severity: "noticeable", correction: "y", explanation_cs: "" }] }) }),
-      "/api/attempts/att-1/exclude": () => ({ ok: true }),
-    });
-    renderDrill({ inputMode: "voice" });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
-    await user.click(await screen.findByRole("button", { name: "Tohle jsem neřekl" }));
+  it("Tohle jsem neřekl stops the repeat, excludes the attempt and offers to record again", async () => {
+    const { calls } = voiceRoutes();
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2)); // the repeat is recording
+    fireEvent.click(screen.getByRole("button", { name: "Tohle jsem neřekl" }));
+    expect(recorder.cancel).toHaveBeenCalled();
     expect(await screen.findByText(/Pokus je vyřazený ze statistik/)).toBeInTheDocument();
     expect(calls.some((c) => c.url === "/api/attempts/att-1/exclude")).toBe(true);
-    // Excluded attempts don't block moving on.
+    // Excluded attempts don't block moving on; Space records the item again.
     expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
   });
 
   it("Space finishes the recording", async () => {
@@ -325,5 +610,15 @@ describe("voice", () => {
     await screen.findByRole("button", { name: "Ukončit nahrávání" });
     fireEvent.keyDown(window, { code: "Space" });
     await waitFor(() => expect(recorder.stop).toHaveBeenCalled());
+  });
+
+  it("the sound toggle in the header is remembered", async () => {
+    mockFetch({});
+    renderDrill({ inputMode: "voice" });
+    const toggle = screen.getByRole("button", { name: "Zvuky" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toMatchObject({ sounds: false });
   });
 });

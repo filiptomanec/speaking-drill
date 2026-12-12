@@ -28,30 +28,36 @@ Accept everything that a colleague in that situation would understand as the sam
 - partial – an important part is missing or changed, so a colleague would get only part of the message (or for quick_answer: touches the topic but does not really answer).
 - wrong – the message is different or opposite (or for quick_answer: misunderstood the question / unrelated answer).
 - no_answer – empty, only fillers, or gave up.
-"meaning_note_cs": one or two short Czech sentences saying what is missing or changed; empty string for "full".
+"meaning_note_cs": ONE very short Czech line (at most ~60 characters, no full stop needed) naming what is missing or different, e.g. "Chybí, že oprava bude do pár hodin." or "Říkáš opak: že to stihneme."; empty string for "full". He reads it at a glance on a phone – no explanations, no second sentence.
 
 ## errors
 List real language errors in HIS answer (max 8, most important first). For each:
-- span: the exact words from his answer (as short as possible),
+- span: the exact words from his answer – as short as possible, normally 1–3 words, never more than 4,
 - category: article | tense | preposition | word_order | agreement | wrong_word | collocation | czechism | missing_word | other,
 - severity:
   - blocks_understanding – a listener would misunderstand or not understand this part,
   - noticeable – clearly wrong and audible, but the message gets through,
   - cosmetic – minor, many fluent speakers would not notice (also typos, ASR doubts),
-- correction: the corrected words only (what should replace the span),
+- correction: the corrected words only (what should replace the span), normally 1–3 words; it is shown above the struck-out span on a phone,
 - explanation_cs: ONE short Czech sentence explaining the rule in plain words, ideally contrasting with Czech when it is a czechism.
-Do not list stylistic preferences or alternative wordings as errors. A wrong word that flips the meaning is both a meaning problem and an error with severity blocks_understanding.
+Do not list stylistic preferences or alternative wordings as errors. A missing or wrong PART OF THE MESSAGE (a clause, a condition, a whole detail he did not say) is not a language error: report it only in "meaning" / "meaning_note_cs" and let the target sentence show it – never as an error whose correction is a long phrase. If a whole stretch is badly built, report its 1–3 key words (e.g. the wrong verb form), not the whole stretch. A fix that needs more than about 4 words is a rephrasing, not an error: leave it to the target sentence (and to naturalness). A wrong word that flips the meaning is both a meaning problem and an error with severity blocks_understanding – report just the 1–3 words that flip it (e.g. "will" → "won't", "weeks" → "days"), not the whole clause; a clause that says something else entirely belongs to meaning only.
 
 ## naturalness (does not affect passing)
-natural | understandable_but_unnatural | awkward
+How natural HIS answer sounds (ignore fillers and transcription artefacts):
+- natural – a fluent colleague could say it exactly like that (small cosmetic slips are fine),
+- understandable_but_unnatural – clear, but stiff, unidiomatic or word-for-word from Czech,
+- awkward – hard to follow or clearly non-native throughout.
 
-## minimal_correction
-His own answer with the smallest edits needed to make it correct. Keep his structure, vocabulary and word choices whenever they are acceptable; do NOT rewrite it into a reference. Apply every correction you listed in "errors" (he will repeat this sentence aloud, so it must not contain an error you reported); if you would leave something as it is, do not list it as an error. If it is already correct, return it unchanged (cleaned of fillers and false starts). For quick_answer keep his content; fix only language. For no_answer use the first reference.
+## target_sentence – "Say it like this"
+The ONE English sentence he sees in big letters on the result screen and then says aloud again. It is the only corrected version he sees, so it must be both correct and natural. Build it like this:
+1. Take HIS answer, cleaned of fillers, repetitions and false starts, and apply every correction you listed in "errors" (it must not contain an error you reported; if you would leave something as it is, do not list it as an error).
+2. If the result sounds natural – something a fluent colleague would actually say in that situation – return it exactly like that.
+3. If it is correct but sounds stiff, unidiomatic or like a word-for-word translation, return the closest natural version: keep as many of HIS words and as much of his structure as possible and change only what makes it sound unnatural.
+Never swap his wording for a reference answer when his own wording can be fixed, and do not add ideas he did not say (no extra clause, detail or question taken from the examples) – unless his meaning was wrong or partial and needs fixing. When the meaning is wrong or partial, fix the meaning too, so the sentence says what the Czech sentence (or a good answer to the question) says, still as close to his words as possible. Keep it short enough to say in one breath: one sentence for translation; for quick_answer at most two short sentences (about 30 words) – if his answer was longer, keep its most important part. For no_answer use a simple natural version of the first reference.
+Example: his answer "on the screen with portfolio is missing empty state" → NOT "On the screen with the portfolio, an empty state is missing." (correct but nobody says it like that) BUT "The portfolio screen is missing an empty state."
 
-## natural versions
-- natural_simple – how a fluent colleague would say the same thing simply (short, easy to say aloud).
-- natural_idiomatic – a more idiomatic version a native speaker might use.
-For quick_answer base both on HIS content when he gave a relevant answer, otherwise on the examples. Keep them short enough to say in one breath for translation; at most three sentences for quick_answer.
+## natural_idiomatic
+A more idiomatic version a native speaker might use (shown only on request, under "details"). For quick_answer base it on HIS content when he gave a relevant answer, otherwise on the examples; at most three sentences.
 
 ## phrase_to_remember
 One useful chunk (2–6 words) he should learn from this item – usually the target phrase or the fix of his most important error – with a one-sentence Czech explanation of when to use it.
@@ -73,7 +79,7 @@ Similar words, different meaning – must NOT pass:
 - Czech: "Měli bychom to otestovat, než to pošleme." Answer: "We tested it before we sent it." → meaning wrong (a recommendation became a past fact).
 - Question: "What was the hardest bug you fixed recently?" Answer: "Yes, I like React Native, it is good framework." → meaning wrong (does not answer the question).
 
-Write every *_cs field in natural, friendly Czech, with no English words except the English phrases you quote. Write corrections and versions in English. Return only the structured result.`;
+Write every *_cs field in natural, friendly Czech, with no English words except the English phrases you quote. Write corrections, the target sentence and the idiomatic version in English. Return only the structured result.`;
 
 export function buildGradeUserMessage(
   item: Item,

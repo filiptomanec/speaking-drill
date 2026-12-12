@@ -57,59 +57,36 @@ function segments(text: string, errors: GradeError[]): Segment[] {
   return out;
 }
 
-/** The learner's sentence with corrections written above the struck-out words. */
+const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+
+/**
+ * A fix short enough to write above the struck-out words on a phone. Longer ones are only
+ * struck out: "Řekni to takhle" shows the whole sentence anyway.
+ */
+export function isShortFix(e: GradeError) {
+  const c = e.correction.trim();
+  return !!c && words(c) <= 3 && c.length <= 24 && words(e.span) <= 4;
+}
+
+/**
+ * The learner's sentence with mistakes struck out. A short fix sits above its words as ruby
+ * text, which reserves its own room in the line: nothing overlaps, even when lines wrap.
+ */
 export function AnnotatedText({ text, errors }: { text: string; errors: GradeError[] }) {
   if (!text.trim()) return <span className="text-muted italic">(nic)</span>;
   return (
     <>
-      {segments(text, errors).map((s, i) =>
-        s.error ? (
-          <span key={i} className="relative inline-block">
-            <span className="text-muted line-through decoration-err decoration-2">{s.text}</span>
-            <span className="absolute -top-[1.05em] left-0 font-sans text-[0.68em] leading-none font-semibold whitespace-nowrap text-err">
-              {s.error.correction}
-            </span>
-          </span>
-        ) : (
-          <span key={i}>{s.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-function norm(w: string) {
-  return w.toLowerCase().replace(/[^a-z0-9']/g, "");
-}
-
-/** Corrected sentence with the words that changed in bold (token LCS). */
-export function DiffText({ original, corrected }: { original: string; corrected: string }) {
-  const a = original.split(/\s+/).filter(Boolean).map(norm);
-  const bWords = corrected.split(/\s+/).filter(Boolean);
-  const b = bWords.map(norm);
-  const dp = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-  const keep = new Set<number>();
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      keep.add(j);
-      i++;
-      j++;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
-    else j++;
-  }
-  return (
-    <>
-      {bWords.map((w, k) => (
-        <span key={k}>
-          {k > 0 ? " " : ""}
-          {keep.has(k) ? w : <b className="font-semibold text-accent">{w}</b>}
-        </span>
-      ))}
+      {segments(text, errors).map((s, i) => {
+        if (!s.error) return <span key={i}>{s.text}</span>;
+        const struck = <span className="text-muted line-through decoration-err decoration-2">{s.text}</span>;
+        if (!isShortFix(s.error)) return <span key={i}>{struck}</span>;
+        return (
+          <ruby key={i} className="[ruby-align:center]">
+            {struck}
+            <rt className="pb-0.5 font-sans text-[0.62em] leading-none font-semibold text-err">{s.error.correction.trim()}</rt>
+          </ruby>
+        );
+      })}
     </>
   );
 }

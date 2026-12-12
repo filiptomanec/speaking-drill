@@ -6,6 +6,8 @@ import { type InputMode, type Mode, SESSION_MINUTES } from "@/lib/config";
 import type { Item } from "@/lib/types";
 import { Drill } from "./drill";
 import { Summary, type SessionSummary } from "./summary";
+import { updateSettings, useSettings } from "./settings";
+import { unlockAudio } from "./sounds";
 import { unlockTts } from "./tts";
 import { useRecorder } from "./use-recorder";
 
@@ -105,7 +107,9 @@ export function Trainer({
   async function start(inputMode: InputMode = prefs.inputMode) {
     setError(null);
     setStarting(true);
+    // iOS only plays sound started by a tap: unlock speech and Web Audio now.
     unlockTts();
+    unlockAudio();
     try {
       if (inputMode === "voice") {
         try {
@@ -282,6 +286,8 @@ export function Trainer({
           ))}
         </div>
 
+        <SoundSettings />
+
         {error && <p className="mt-4 text-sm text-bad">{error}</p>}
 
         <div className="mt-auto pt-10 sm:mt-10">
@@ -314,6 +320,46 @@ export function Trainer({
         </div>
       </section>
       {aside && <aside className="hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
+    </div>
+  );
+}
+
+function SoundSettings() {
+  const settings = useSettings();
+  const [open, setOpen] = useState(false);
+  const rows: { key: keyof typeof settings; label: string }[] = [
+    { key: "sounds", label: "Zvuky (signál k mluvení, tóny verdiktu)" },
+    { key: "autoPlayTarget", label: "Přečíst „Řekni to takhle“ nahlas" },
+    { key: "autoRecordRepeat", label: "Nahrávat zopakování samo" },
+  ];
+  return (
+    <div className="mt-1 text-sm">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-11 items-center gap-2 text-muted"
+      >
+        <span aria-hidden="true" className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}>
+          ›
+        </span>
+        Zvuk a automatika
+      </button>
+      {open && (
+        <div className="flex flex-col pb-2 pl-5">
+          {rows.map((r) => (
+            <label key={r.key} className="flex min-h-11 items-center gap-3">
+              <input
+                type="checkbox"
+                checked={settings[r.key]}
+                onChange={(e) => updateSettings({ [r.key]: e.target.checked })}
+                className="h-5 w-5 accent-accent"
+              />
+              <span>{r.label}</span>
+            </label>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

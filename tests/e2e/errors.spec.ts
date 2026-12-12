@@ -20,7 +20,7 @@ test("Nesouhlasím asks for a second opinion", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByText("Nesplněno", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Nesouhlasím" }).click();
-  await expect(page.getByText("Druhý názor (silnější model). Původní hodnocení je uložené ve sporech.")).toBeVisible();
+  await expect(page.getByText("Druhý názor (silnější model).")).toBeVisible();
   await expect(page.getByText("Splněno", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Posouzeno znovu" })).toBeDisabled();
 });
@@ -39,6 +39,7 @@ test("the daily limit is reported and the item can be retried or skipped", async
   await page.unroute("**/api/attempts");
   await page.getByRole("button", { name: "Zkusit znovu" }).click();
   await answerText(page, "We need more time for the release, sorry");
+  await page.getByRole("button", { name: "Podrobnosti" }).click();
   await expect(page.getByText("Opakovaný pokus: rychlost se do statistik nepočítá.")).toBeVisible();
 });
 
@@ -52,6 +53,7 @@ test("an empty transcript asks to record again", async ({ page }) => {
   await page.waitForTimeout(1200);
   await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
   await expect(page.getByText(/^(Splněno|Nesplněno)$/)).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Podrobnosti" }).click();
   await expect(page.getByText("Opakovaný pokus: rychlost se do statistik nepočítá.")).toBeVisible();
 });
 

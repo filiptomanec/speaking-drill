@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ClaudeGrader, computePassed, GradeSchema } from "@/lib/grading/grade";
+import { countWords, tokens } from "@/lib/metrics";
 import { MODELS } from "@/lib/config";
 import { EVAL_CASES } from "./grader-eval-cases";
 import { seedItem } from "./seed-items";
@@ -26,6 +27,12 @@ function costUsd(model: string, u: Usage) {
   );
 }
 const usageOf = (raw: unknown) => ((raw as { usage?: Usage }).usage ?? {}) as Usage;
+/** Share of the target's words that come from the learner's own answer (1 = only his words). */
+function ownWords(answer: string, target: string) {
+  const mine = new Set(tokens(answer));
+  const t = tokens(target);
+  return t.length ? t.filter((w) => mine.has(w)).length / t.length : 0;
+}
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
 
 async function pool<T, R>(items: T[], size: number, fn: (t: T) => Promise<R>) {
@@ -51,9 +58,10 @@ describe.skipIf(!hasKey)("grader eval (real Claude)", () => {
         const out = await grader.grade({ item: seedItem(c.item), responseText: c.answer, inputMode: c.input });
         const parsed = GradeSchema.safeParse(out.grade);
         const usage = usageOf(out.raw);
-        return { ...c, ms: Date.now() - started, model: out.model, schemaOk: parsed.success, got: computePassed(out.grade), meaning: out.grade.meaning, errors: out.grade.errors.length, note: out.grade.meaning_note_cs, usage, usd: costUsd(out.model, usage), grade: out.grade, error: null as string | null };
+        const target = out.grade.target_sentence;
+        return { ...c, ms: Date.now() - started, model: out.model, schemaOk: parsed.success, got: computePassed(out.grade), meaning: out.grade.meaning, errors: out.grade.errors.length, note: out.grade.meaning_note_cs, target, ownWords: ownWords(c.answer, target), targetWords: countWords(target), usage, usd: costUsd(out.model, usage), grade: out.grade, error: null as string | null };
       } catch (e) {
-        return { ...c, ms: Date.now() - started, model: null, schemaOk: false, got: null, meaning: null, errors: 0, note: "", usage: {} as Usage, usd: 0, grade: null, error: String(e) };
+        return { ...c, ms: Date.now() - started, model: null, schemaOk: false, got: null, meaning: null, errors: 0, note: "", target: "", ownWords: 0, targetWords: 0, usage: {} as Usage, usd: 0, grade: null, error: String(e) };
       }
     });
     const ms = results.map((r) => r.ms).sort((a, b) => a - b);
@@ -69,6 +77,8 @@ describe.skipIf(!hasKey)("grader eval (real Claude)", () => {
         input: median(results.map((r) => (r.usage.input_tokens ?? 0) + (r.usage.cache_read_input_tokens ?? 0) + (r.usage.cache_creation_input_tokens ?? 0))),
         output: median(results.map((r) => r.usage.output_tokens ?? 0)),
       },
+      // "Řekni to takhle": how much of it is the learner's own wording (passed answers).
+      targetOwnWordsMedian: median(results.filter((r) => r.got).map((r) => r.ownWords)),
       disagreements: results.filter((r) => r.got !== r.pass),
       results,
     };
@@ -79,10 +89,35 @@ describe.skipIf(!hasKey)("grader eval (real Claude)", () => {
         `USD ${report.usdPerAnswer.toFixed(4)} per answer, tokens median in ${report.tokensMedian.input} / out ${report.tokensMedian.output}`,
     );
     for (const d of report.disagreements) console.log(`  ✗ ${d.id} (${d.why}): expected ${d.pass}, got ${d.got} ${d.error ?? d.note}`);
+    console.log(`target sentences (own words median ${report.targetOwnWordsMedian.toFixed(2)}):`);
+    for (const r of results)
+      console.log(
+        `  ${r.id} [${r.got ? "pass" : "fail"}, own ${r.ownWords.toFixed(2)}]\n    said:   ${r.answer}\n    target: ${r.target}\n    note:   ${r.note}\n    errors: ${(r.grade?.errors ?? []).map((e) => `${e.span} → ${e.correction}`).join(" | ")}`,
+      );
 
     expect(results.filter((r) => r.error).map((r) => `${r.id}: ${r.error}`)).toEqual([]);
     expect(results.every((r) => r.schemaOk)).toBe(true);
     expect(report.disagreements.map((d) => d.id)).toEqual([]);
+    // One target sentence for every answer, short enough to say again in one go…
+    for (const r of results) {
+      expect(r.target.trim(), r.id).not.toBe("");
+      expect(r.targetWords, `${r.id}: ${r.target}`).toBeLessThanOrEqual(seedItem(r.item).mode === "translation" ? 30 : 45);
+    }
+    // …and for passed answers built from the learner's own words, not swapped for a reference.
+    for (const r of results.filter((x) => x.got)) expect(r.ownWords, `${r.id}: "${r.answer}" → "${r.target}"`).toBeGreaterThanOrEqual(0.4);
+    expect(report.targetOwnWordsMedian).toBeGreaterThanOrEqual(0.6);
+    // Short enough for a phone: error spans and corrections of a few words, a one-line meaning note.
+    // The model still writes the odd longer fix (the screen then only strikes the span out), so
+    // the bar is "nearly all short, none really long".
+    const words = (x: string) => x.trim().split(/\s+/).filter(Boolean).length;
+    const allErrors = results.flatMap((r) => (r.grade?.errors ?? []).map((e) => ({ id: r.id, ...e })));
+    const short = allErrors.filter((e) => words(e.span) <= 4 && words(e.correction) <= 4);
+    console.log(`short errors: ${short.length}/${allErrors.length}`);
+    expect(short.length / allErrors.length).toBeGreaterThanOrEqual(0.8);
+    for (const e of allErrors) expect(words(e.span) + words(e.correction), `${e.id}: ${e.span} → ${e.correction}`).toBeLessThanOrEqual(14);
+    for (const r of results) {
+      expect(r.note.length, `${r.id} note: ${r.note}`).toBeLessThanOrEqual(90);
+    }
   });
 
   it("second opinion (dispute model) returns a valid grade", async () => {

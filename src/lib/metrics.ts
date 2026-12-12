@@ -42,8 +42,9 @@ export function speechMetrics(args: {
   }
   const first = content[0];
   const last = content[content.length - 1];
-  const firstWordLatencyMs = Math.round(recordingOffsetMs + first.start * 1000);
-  const totalTimeMs = Math.round(recordingOffsetMs + last.end * 1000);
+  // The offset can be slightly negative (the "speak now" beep is left out of it); a time never is.
+  const firstWordLatencyMs = Math.max(0, Math.round(recordingOffsetMs + first.start * 1000));
+  const totalTimeMs = Math.max(0, Math.round(recordingOffsetMs + last.end * 1000));
   const speechDurationMs = Math.max(1, Math.round((last.end - first.start) * 1000));
 
   let pauseCount = 0;

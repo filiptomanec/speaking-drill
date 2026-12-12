@@ -11,48 +11,84 @@ export async function chooseInput(page: Page, input: "Hlas" | "Text") {
   }).toPass();
 }
 
-export async function startSession(page: Page, opts: { mode: "Rychlá odpověď" | "Bleskový překlad"; input: "Hlas" | "Text"; minutes?: 5 | 10 }) {
+export type SessionItem = { id: string; prompt: string; reference_answers: string[] };
+
+/** Starts a session; returns the items the server sent (for tests that need a reference answer). */
+export async function startSession(
+  page: Page,
+  opts: { mode: "Rychlá odpověď" | "Bleskový překlad"; input: "Hlas" | "Text"; minutes?: 5 | 10 },
+): Promise<SessionItem[]> {
   await page.goto("/");
   await chooseInput(page, opts.input);
   await page.getByRole("radio", { name: `${opts.minutes ?? 5} min` }).click();
   await page.getByRole("radio", { name: new RegExp(opts.mode) }).click();
+  const created = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await page.getByRole("button", { name: /^Začít/ }).click();
+  const items = ((await (await created).json()) as { items: SessionItem[] }).items;
   await expect(page.getByText(/1 ze \d+ · zbývá/)).toBeVisible();
+  return items;
 }
 
-/** Answers the current item in text mode and, if asked, types the corrected sentence. */
+export const verdict = (page: Page) => page.getByText(/^(Splněno|Nesplněno)$/);
+
+/** Types an answer and waits for the verdict. */
 export async function answerText(page: Page, text: string) {
   const box = page.getByLabel("Tvoje odpověď anglicky");
   await box.click();
   await page.keyboard.type(text, { delay: 5 });
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/^(Splněno|Nesplněno)$/)).toBeVisible();
-  await repeatIfRequired(page, "text");
+  await expect(verdict(page)).toBeVisible();
 }
 
-export async function repeatIfRequired(page: Page, input: "text" | "voice") {
-  if (!(await page.getByText("Teď to řekni správně").isVisible())) return;
-  if (input === "text") {
-    const target = (await page.getByText("Teď to řekni správně").locator("xpath=following-sibling::p[1]").textContent())!;
-    await page.getByLabel("Napiš opravenou větu").fill(target);
-    await page.getByRole("button", { name: "Zkontrolovat" }).click();
-  } else {
-    await page.getByRole("button", { name: "Řekni to znovu, správně" }).click();
-    await page.waitForTimeout(1200);
-    await page.getByRole("button", { name: "Hotovo ■" }).click();
-  }
-  await expect(page.getByText("✓ Sedí.")).toBeVisible();
+/** The sentence under "Řekni to takhle". */
+export async function targetSentence(page: Page) {
+  return (await page.getByText("Řekni to takhle").locator("xpath=following-sibling::p[1]").textContent())!.trim();
 }
 
-/** Clicks through to the next item or the summary; returns true when the summary is shown. */
-export async function next(page: Page) {
-  const button = page.getByRole("button", { name: /^(Další věta →|Dokončit session)$/ });
-  await expect(button).toBeEnabled();
-  const finishing = (await button.textContent())?.includes("Dokončit");
-  await button.click();
-  if (finishing) {
-    await expect(page.getByRole("heading", { name: /z \d+ správně a včas/ })).toBeVisible();
-    return true;
+/** Types "Řekni to takhle" into the repeat field (focused on its own) and checks it matched. */
+export async function repeatText(page: Page) {
+  const target = await targetSentence(page);
+  await expect(page.getByLabel("Napiš tu větu")).toBeFocused();
+  await page.keyboard.type(target, { delay: 2 });
+  const checked = page.waitForResponse((r) => r.url().endsWith("/repeat"));
+  await page.keyboard.press("Enter");
+  expect(((await (await checked).json()) as { passed: boolean }).passed).toBe(true);
+}
+
+/**
+ * The voice repeat: the target is read aloud and recording starts on its own. Space skips the
+ * reading; Space again ends the recording (the looping fake mic never pauses).
+ */
+export async function repeatVoice(page: Page) {
+  const done = page.getByRole("button", { name: "Hotovo ■" });
+  const listening = page.getByRole("button", { name: "Nahrát hned" });
+  await expect(done.or(listening)).toBeVisible({ timeout: 15_000 });
+  if (await listening.isVisible()) await page.keyboard.press("Space");
+  await expect(done).toBeVisible();
+  await page.waitForTimeout(1200);
+  const checked = page.waitForResponse((r) => r.url().endsWith("/repeat"));
+  await page.keyboard.press("Space");
+  expect(((await (await checked).json()) as { passed: boolean }).passed).toBe(true);
+}
+
+/** The number of the item on screen ("3 ze 8 · zbývá …" → 3). Read it before answering. */
+export async function itemNumber(page: Page) {
+  return Number((await page.getByText(/^\d+ ze \d+ · zbývá/).textContent())!.match(/^(\d+)/)![1]);
+}
+
+/**
+ * Waits until item `from` is replaced by the next one or by the summary. With `click` it
+ * presses "Další věta" first; without, the drill must move on by itself (after a matched
+ * repeat or a correct, natural answer). Returns true when the summary is shown.
+ */
+export async function next(page: Page, from: number, opts: { click?: boolean } = {}) {
+  if (opts.click) {
+    const button = page.getByRole("button", { name: /^(Další věta →|Dokončit session)$/ });
+    await expect(button).toBeEnabled();
+    await button.click();
   }
-  return false;
+  const summary = page.getByRole("heading", { name: /z \d+ správně a včas/ });
+  const nextItem = page.getByText(new RegExp(`^${from + 1} ze \\d+ · zbývá`));
+  await expect(summary.or(nextItem)).toBeVisible({ timeout: 10_000 });
+  return summary.isVisible();
 }

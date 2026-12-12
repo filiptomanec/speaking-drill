@@ -50,9 +50,16 @@ export type Grade = {
   meaning_note_cs: string;
   errors: GradeError[];
   naturalness: "natural" | "understandable_but_unnatural" | "awkward";
-  minimal_correction: string;
-  natural_simple: string;
+  /**
+   * "Řekni to takhle": the one sentence the learner says again – his own answer corrected,
+   * made natural only where needed (grader-v3+). Older grades lack it: use targetSentence().
+   */
+  target_sentence: string;
   natural_idiomatic: string;
+  /** Legacy (grader-v1/v2), kept only so old stored grades still render. */
+  minimal_correction?: string;
+  /** Legacy (grader-v1/v2). */
+  natural_simple?: string;
   phrase_to_remember: { phrase: string; explanation_cs: string };
   avoided_hard_part: boolean;
   avoided_note_cs: string;

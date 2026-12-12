@@ -9,6 +9,28 @@ Osobní PWA pro trénink mluvené angličtiny: rychlá odpověď na otázku a bl
   - Claude API (hodnocení, obsah)
   - Deepgram Nova-3 (přepis)
 
+## Jak probíhá trénink
+
+- **Po odpovědi** se výchozí zpětná vazba vejde na jednu obrazovku telefonu. Obsahuje:
+  - původní větu nebo otázku drobným písmem;
+  - verdikt (Splněno / Nesplněno, případně „pomalu“) a nejvýš jeden krátký řádek, když nesedí význam;
+  - jeho větu s nejvýš dvěma přeškrtnutými chybami (krátká oprava je nad slovem, dlouhou ukáže až cílová věta);
+  - jednu cílovou větu „Řekni to takhle“;
+  - akce.
+
+  Tip „Zapamatuj si“, vysvětlení chyb, idiomatičtější verze, příklad kolegy a čísla o rychlosti jsou pod „Podrobnosti“.
+- **Hlasový režim:** aplikace cílovou větu přečte, pípne a sama nahraje zopakování, které po krátké pauze ukončí. Po povedeném zopakování přejde asi za 1 s na další větu, po dvou nepovedených nabídne pokračovat.
+- **Hlavní odpověď** se ukončuje vždy ručně, protože pauzy na přemýšlení se měří.
+- **Správná a přirozená odpověď:** zopakování odpadá a další věta přijde sama asi za 2,5 s. Jakákoli interakce automatický přechod zastaví.
+- **Mezerník** (a Enter mimo psaní) je všude hlavní akce.
+- **Zvuky** generuje Web Audio:
+  - signál „mluv“;
+  - cvaknutí při konci nahrávky;
+  - tři tóny verdiktu;
+  - potvrzení zopakování.
+
+  Vypínač je v hlavičce cvičení a pod „Zvuk a automatika“ na úvodní obrazovce, kde jde vypnout i automatické čtení a nahrávání. Délka signálu se do latence nepočítá.
+
 ## Co musíš nastavit sám
 
 Všechno patří **jen** do server env, nikdy s prefixem `NEXT_PUBLIC_`:

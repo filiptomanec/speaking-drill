@@ -60,7 +60,7 @@ describe.skipIf(!hasKeys)("voice path (real Deepgram + Claude)", () => {
 
     const started = Date.now();
     const graded = await new ClaudeGrader(MODELS.grader).grade({ item, responseText: out.text, inputMode: "voice" });
-    console.log(`grade (${Date.now() - started} ms): ${graded.grade.meaning}, min: ${graded.grade.minimal_correction}`);
+    console.log(`grade (${Date.now() - started} ms): ${graded.grade.meaning}, target: ${graded.grade.target_sentence}`);
     expect(computePassed(graded.grade)).toBe(true);
     // Fillers are not errors in spoken answers.
     expect(graded.grade.errors.some((e) => /\b(um|uh)\b/i.test(e.span))).toBe(false);

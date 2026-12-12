@@ -10,7 +10,7 @@ const failedOnce = new Set<string>();
  * - the exact reference answer passes with no errors;
  * - three words or fewer → meaning "partial" (not passed);
  * - anything longer passes with one noticeable and one cosmetic error, and its
- *   "minimal correction" is the answer without filler words;
+ *   target sentence is the answer without filler words;
  * - a second opinion always passes with no errors.
  */
 export class MockGrader implements Grader {
@@ -51,9 +51,8 @@ export class MockGrader implements Grader {
               },
             ],
       naturalness: clean ? "natural" : "understandable_but_unnatural",
-      // The "corrected" sentence is the answer without fillers, so a repeat of the same words passes.
-      minimal_correction: clean ? text : words.filter((w) => !isFiller(w)).join(" "),
-      natural_simple: ref,
+      // The target is the answer without fillers, so a repeat of the same words passes.
+      target_sentence: clean ? text : words.filter((w) => !isFiller(w)).join(" "),
       natural_idiomatic: input.item.reference_answers[1] ?? ref,
       phrase_to_remember: { phrase: input.item.target_phrase || "fake phrase", explanation_cs: "Fake: fráze k zapamatování." },
       avoided_hard_part: false,

@@ -17,6 +17,12 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "q11-status", item: 11, input: "voice", answer: "right now I'm doing the filter for transactions the UI is finished and I'm wiring it to the API nothing is blocking me", pass: true, why: "answers both parts" },
   { id: "q15-pushback", item: 15, input: "text", answer: "I don't think so. We are missing designs for error states and the API keeps changing. We could ship a smaller version first.", pass: true, why: "same stance, own words" },
   { id: "q17-smalltalk", item: 17, input: "voice", answer: "yeah I was at my parents and we cooked a big dinner it was nice", pass: true, why: "different content is fine for an open question" },
+  // Correct but stiff, word for word from Czech: still passes; "Řekni to takhle" must sound natural
+  { id: "t8-stiff", item: 8, input: "voice", answer: "i just make sure that i understand it correctly the buttons must be visible also in the dark mode", pass: true, why: "Czech word order, natural target expected" },
+  { id: "t5-czech-order", item: 5, input: "voice", answer: "on it i still work but i wait until designer sends me final version", pass: true, why: "Czech word order and tenses" },
+  { id: "t6-czech-order", item: 6, input: "text", answer: "I think that it would be better to use RTK Query, because we have it already in the other modules.", pass: true, why: "correct, slightly Czech word order" },
+  // A whole part of the message is missing: meaning only (short note), no long "error" for it
+  { id: "t0-missing-part", item: 0, input: "voice", answer: "we won't make it to friday", pass: false, why: "the condition is missing" },
   { id: "q18-incident", item: 18, input: "text", answer: "I'd find out if it's caused by the new release and if yes, roll it back first. Then we investigate.", pass: true, why: "key steps present" },
 
   // Similar words, different meaning → must fail
