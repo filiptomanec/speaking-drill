@@ -78,7 +78,7 @@ describe("buildGradeUserMessage", () => {
       secondOpinion: true,
     });
     expect(msg).toContain("Exercise: quick_answer\nQuestion: What did you do?");
-    expect(msg).toContain("Points a good answer might touch:\n- (none listed)");
+    expect(msg).toContain("Optional ideas for a fuller answer (he does not see them; never required):\n- (none listed)");
     expect(msg).toContain("Input: typed");
     expect(msg).toContain("<learner_answer>\n(empty)\n</learner_answer>");
     expect(msg).toContain("The learner disagreed");

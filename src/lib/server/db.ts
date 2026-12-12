@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, count, eq, gte, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HttpError } from "@/lib/auth";
-import { DAILY_GRADE_LIMIT, DAILY_TRANSCRIBE_LIMIT } from "@/lib/config";
+import { DAILY_GRADE_LIMIT, DAILY_TRANSCRIBE_LIMIT, DAILY_TTS_LIMIT } from "@/lib/config";
 import type { Item } from "@/lib/types";
 
 const { items, attempts, disputes, itemProgress, apiUsage } = schema;
@@ -65,6 +65,20 @@ export async function consumeTranscribeBudget() {
     .returning({ n: apiUsage.n });
   if (row.n > DAILY_TRANSCRIBE_LIMIT) {
     throw new HttpError(429, `Denní limit přepisů nahrávek (${DAILY_TRANSCRIBE_LIMIT}) je vyčerpaný.`);
+  }
+  return row.n;
+}
+
+/** Same cap for sentences read aloud (Deepgram text-to-speech). */
+export async function consumeSpeechBudget() {
+  const day = startOfTodayUtc().toISOString().slice(0, 10);
+  const [row] = await db
+    .insert(apiUsage)
+    .values({ day, kind: "tts", n: 1 })
+    .onConflictDoUpdate({ target: [apiUsage.day, apiUsage.kind], set: { n: sql`${apiUsage.n} + 1` } })
+    .returning({ n: apiUsage.n });
+  if (row.n > DAILY_TTS_LIMIT) {
+    throw new HttpError(429, `Denní limit předčítání (${DAILY_TTS_LIMIT}) je vyčerpaný.`);
   }
   return row.n;
 }

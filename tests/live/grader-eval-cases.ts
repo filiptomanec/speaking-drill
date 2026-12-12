@@ -17,6 +17,13 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "q11-status", item: 11, input: "voice", answer: "right now I'm doing the filter for transactions the UI is finished and I'm wiring it to the API nothing is blocking me", pass: true, why: "answers both parts" },
   { id: "q15-pushback", item: 15, input: "text", answer: "I don't think so. We are missing designs for error states and the API keeps changing. We could ship a smaller version first.", pass: true, why: "same stance, own words" },
   { id: "q17-smalltalk", item: 17, input: "voice", answer: "yeah I was at my parents and we cooked a big dinner it was nice", pass: true, why: "different content is fine for an open question" },
+  // Quick answer: a short direct reply is a complete answer (he sees only the question, not the points)
+  { id: "q13-short", item: 13, input: "voice", answer: "i think about three days", pass: true, why: "an estimate answers 'how long'" },
+  { id: "q15-short", item: 15, input: "voice", answer: "no i don't think it's realistic", pass: true, why: "a clear opinion answers 'do you think'" },
+  { id: "q19-short", item: 19, input: "text", answer: "I don't think we need it.", pass: true, why: "an opinion without reasons is still an answer" },
+  { id: "q17-short", item: 17, input: "voice", answer: "yes i went hiking", pass: true, why: "short small-talk reply" },
+  { id: "q11-short", item: 11, input: "voice", answer: "i'm working on the login screen and nothing is blocking me", pass: true, why: "both asked parts, briefly" },
+  { id: "q14-no-explanation", item: 14, input: "text", answer: "Yes, I can.", pass: false, why: "asked to explain, explains nothing" },
   // Correct but stiff, word for word from Czech: still passes; "Řekni to takhle" must sound natural
   { id: "t8-stiff", item: 8, input: "voice", answer: "i just make sure that i understand it correctly the buttons must be visible also in the dark mode", pass: true, why: "Czech word order, natural target expected" },
   { id: "t5-czech-order", item: 5, input: "voice", answer: "on it i still work but i wait until designer sends me final version", pass: true, why: "Czech word order and tenses" },

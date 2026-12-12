@@ -8,7 +8,7 @@ export const MODELS = {
   transcriber: "deepgram/nova-3",
 } as const;
 
-export const GRADER_PROMPT_VERSION = "grader-v3";
+export const GRADER_PROMPT_VERSION = "grader-v4";
 export const CONTENT_PROMPT_VERSION = "content-v1";
 
 /** Safety net against a runaway loop: max gradings (incl. disputes) per day. */
@@ -19,6 +19,13 @@ export const MAX_RESPONSE_CHARS = 3000;
 
 /** Same safety net for Deepgram: transcriptions (answers and repeats) per UTC day. */
 export const DAILY_TRANSCRIBE_LIMIT = Number(process.env.DAILY_TRANSCRIBE_LIMIT ?? 600);
+
+/** Voice that reads questions and target sentences aloud (Deepgram Aura-2, see their voice list). */
+export const TTS_VOICE = process.env.TTS_VOICE ?? "aura-2-thalia-en";
+/** Sentences read aloud per UTC day (each is one Deepgram request). */
+export const DAILY_TTS_LIMIT = Number(process.env.DAILY_TTS_LIMIT ?? 600);
+/** Longest text read aloud (a target sentence has at most about 30 words). */
+export const MAX_TTS_CHARS = 500;
 
 /**
  * Gap between two words' timestamps counted as a pause (raw word timings are stored).

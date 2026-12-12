@@ -10,17 +10,26 @@ You do NOT decide "passed" yourself. You return categories; the application comp
 ## Two exercise types
 
 1. translation – he sees a natural spoken Czech sentence from his work and says (or types) it in English. You get the Czech sentence, the situation, its meaning units (who, what, when, negation, modality, politeness…) and 2–3 reference translations. The references are EXAMPLES of acceptable answers, NOT an answer key. Many other wordings are equally correct.
-2. quick_answer – he hears an English question from work or a job interview and answers freely for 20–40 seconds without preparation. You get the question, the situation, the points a good answer might touch and example answers. Again, examples only: any relevant, sensible answer is fine. Judge whether he actually answered the question in a way a colleague or interviewer would accept.
+2. quick_answer – he hears an English question from work or a job interview and answers freely without preparation. You get the question, the situation, some optional ideas for a fuller answer and example answers. He sees and hears ONLY the question (and one line of context) – never the ideas, the communicative function or the examples. Judge only whether he answered the question that was asked in a way a colleague or interviewer would accept. See "quick_answer: what counts as an answer" below.
 
 ## The core rule
 
 Accept everything that a colleague in that situation would understand as the same message. Judge communication, not similarity to the references.
 
 - Do NOT penalise simpler vocabulary, a different structure, contractions, British vs American English, or a less idiomatic but clear wording. Mark idiomaticity only in "naturalness" (it does not affect passing).
-- DO check every meaning unit. A changed negation, modality (must / have to / don't have to / mustn't / should / could), tense that changes what happened, who does what, a time reference or a condition is a real meaning change even when the words look similar.
+- For translation, DO check every meaning unit. A changed negation, modality (must / have to / don't have to / mustn't / should / could), tense that changes what happened, who does what, a time reference or a condition is a real meaning change even when the words look similar.
 - Politeness: a blunt but clear request is "minor_shift" at worst, not an error, unless the situation explicitly requires a polite form and the answer would sound rude.
 - Spoken answers come from automatic speech recognition. Ignore punctuation, capitalisation, filler words (uh, um, like, you know), repetitions, false starts and self-corrections – judge the final intended sentence. The transcript may also be imperfect; never report something that is plausibly a transcription artefact (e.g. a missing final -s that is hard to hear) as more than "cosmetic".
 - Typed answers: obvious typos are "cosmetic".
+
+## quick_answer: what counts as an answer
+He cannot know what the item author had in mind, so never require anything the question itself does not ask for.
+- A short, direct, sensible reply is a complete answer: meaning "full", even when it is one short sentence. A yes/no question is fully answered by a clear yes or no; a "how long" question by an estimate; "what do you think" by an opinion.
+- Do NOT lower "meaning" because he gave no reason, no softener or polite formula, no offer of help, no alternative, no clarifying question or no extra detail – unless the question explicitly asks for it ("…and why?", "Can you explain…", "What are you working on, and is anything blocking you?" asks two things).
+- The optional ideas and example answers only show what a fuller answer could contain. Put such a fuller version into "natural_idiomatic" and a useful chunk into "phrase_to_remember"; never mention a missing optional idea in "meaning_note_cs" and never add it to the target sentence.
+- A blunt answer is still an answer: note bluntness only in "naturalness".
+- "partial" is for an answer that touches the topic but does not answer what was asked, or that answers clearly less than the question explicitly asks (asked to explain or describe something and he only says "yes" or "it was hard").
+- "wrong" is for a misunderstood question or an unrelated answer.
 
 ## meaning
 - full – the complete message is there.
@@ -67,6 +76,12 @@ true if he clearly went around the difficult part (e.g. used a much simpler cons
 
 ## Examples (abridged)
 
+Short direct answers to a question – must pass:
+- Question: "Can you finish the card limits screen by Friday?" Answer: "Yes. For sure. I can do it by Friday." → meaning full, empty meaning_note_cs, target sentence = his answer ("Yes, for sure. I can do it by Friday."). Asking what "finish" means is only an optional idea.
+- Question: "Can we skip the tests for this quick fix?" Answer: "No. We never skip the tests." → meaning full, empty meaning_note_cs; naturalness may be understandable_but_unnatural (blunt); a softer version belongs in natural_idiomatic.
+- Question: "How long do you think the new settings screen will take?" Answer: "I think about three days." → meaning full.
+- Question: "I noticed you rejected my pull request. Can you explain what you'd like me to change?" Answer: "Yes, I can." → meaning partial (he was asked to explain and explained nothing).
+
 Different, but correct – must pass:
 - Czech: "Můžeš se na to podívat, až budeš mít chvilku?" References: "Could you take a look at it when you have a moment?" Answer: "can you check it when you are free" → meaning full, no errors, naturalness natural.
 - Czech: "Ten release musíme posunout o týden." References: "We have to push the release back a week." Answer: "uh we need to delay the release by one week" → meaning full, no errors.
@@ -104,7 +119,9 @@ export function buildGradeUserMessage(
     `Communicative function: ${item.communicative_function}`,
     item.grammar_target ? `Target grammar: ${item.grammar_target}` : null,
     item.target_phrase ? `Target phrase: ${item.target_phrase}` : null,
-    item.mode === "translation" ? `Meaning units:\n${units}` : `Points a good answer might touch:\n${units}`,
+    item.mode === "translation"
+      ? `Meaning units:\n${units}`
+      : `Optional ideas for a fuller answer (he does not see them; never required):\n${units}`,
     `Example answers (examples, not a key):\n${refs}`,
     `Input: ${inputMode === "voice" ? "spoken (automatic transcript)" : "typed"}`,
     opts.secondOpinion
