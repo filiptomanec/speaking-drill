@@ -8,7 +8,6 @@ export default function LoginPage() {
           <span className="font-serif text-xl font-semibold">Speaking Drill</span>
         </div>
         <h1 className="font-serif text-4xl leading-tight font-medium">Přihlášení</h1>
-        <p className="mt-2 mb-8 text-sm text-muted">Pošleme ti šestimístný kód na e-mail.</p>
         <LoginForm />
       </div>
     </main>

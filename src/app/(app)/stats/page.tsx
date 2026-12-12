@@ -151,6 +151,12 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
           </tbody>
         </table>
       </section>
+      <p className="border-t border-line pt-4 text-sm text-muted">
+        <Link href="/pair" className="underline underline-offset-4">
+          Přihlásit další zařízení
+        </Link>{" "}
+        (např. aplikaci na ploše iPhonu)
+      </p>
     </div>
   );
 }
