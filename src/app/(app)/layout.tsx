@@ -1,3 +1,4 @@
+import { AppVersion } from "@/components/app-version";
 import { BottomNav, TopNav } from "@/components/nav";
 import { Today } from "@/components/today";
 
@@ -9,7 +10,10 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <TopNav />
         <Today />
       </header>
-      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-28 sm:px-14 sm:pb-12">{children}</div>
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pb-28 sm:px-14 sm:pb-12">
+        {children}
+        <AppVersion />
+      </div>
       <BottomNav />
     </div>
   );
