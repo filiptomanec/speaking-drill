@@ -40,7 +40,7 @@ describe("sound cues (Web Audio, no files)", () => {
   it("the switch is kept in the browser and silences everything", () => {
     const audio = installFakeAudio();
     updateSettings({ sounds: false });
-    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: true });
+    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: true, targetVersion: null });
     resetSettingsCache(); // as after a reload
     expect(getSettings().sounds).toBe(false);
     expect(playCue("pass")).toBe(0);

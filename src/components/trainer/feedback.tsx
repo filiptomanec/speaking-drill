@@ -69,6 +69,15 @@ export type UnderlineState = "idle" | "playing" | "ok";
 /** "Řekni to takhle": the sentence with an underline that grows while it plays. */
 export function TargetBlock(props: {
   target: string;
+  /**
+   * The other version behind the switch: it shares the grid cell, so the block keeps the height
+   * of the longer sentence and nothing below moves when they swap.
+   */
+  other?: string;
+  /** "Moje · Jednoduchá", right in the heading line. */
+  switcher?: ReactNode;
+  /** The learner has switched on this screen: the sentences swap with motion. */
+  swapped?: boolean;
   underline: UnderlineState;
   /** How long the sentence takes to say, for the growing underline (an estimate). */
   speakMs: number;
@@ -90,17 +99,30 @@ export function TargetBlock(props: {
             {props.playing ? <span className="h-3 w-3 rounded-[2px] bg-current" /> : <Icon name="speaker" className="h-5 w-5" />}
           </button>
         )}
+        {props.switcher && <div className="ml-auto pl-2">{props.switcher}</div>}
       </div>
-      <p className="mt-1 font-serif text-[23px] leading-[1.22] text-pretty short:mt-0.5 short:text-[21px] sm:text-[40px] sm:leading-[1.15]">
-        <span
-          key={props.underline}
-          data-testid="target-sentence"
-          data-state={props.underline}
-          className="kar"
-          style={{ "--speak-ms": `${props.speakMs}ms` } as CSSProperties}
-        >
-          {props.target}
+      <p className="mt-1 grid font-serif text-[23px] leading-[1.22] text-pretty short:mt-0.5 short:text-[21px] sm:text-[40px] sm:leading-[1.15]">
+        <span key={props.target} className={`[grid-area:1/1] ${props.swapped ? "swap-in" : ""}`} aria-live={props.switcher ? "polite" : undefined}>
+          <span
+            key={props.underline}
+            data-testid="target-sentence"
+            data-state={props.underline}
+            className="kar"
+            style={{ "--speak-ms": `${props.speakMs}ms` } as CSSProperties}
+          >
+            {props.target}
+          </span>
         </span>
+        {props.other && (
+          <span
+            key={props.other}
+            aria-hidden="true"
+            data-testid="target-other"
+            className={`pointer-events-none opacity-0 select-none [grid-area:1/1] ${props.swapped ? "swap-out" : ""}`}
+          >
+            {props.other}
+          </span>
+        )}
       </p>
       {props.children}
     </section>
@@ -177,35 +199,18 @@ export function DetailsToggle({ open, onToggle, buttonRef }: { open: boolean; on
   );
 }
 
-/**
- * A quick answer that passed: the grader's richer version, offered as an optional idea, not as a
- * correction (a short direct reply is a complete answer). Null when there is nothing to add.
- */
-export function betterVersion(grade: Grade | null, item: Item, passed: boolean | null, said: string, target: string) {
-  const idiomatic = grade?.natural_idiomatic?.trim() ?? "";
-  if (item.mode !== "quick_answer" || !passed || !idiomatic) return null;
-  if (sameWords(idiomatic, said) || (target && sameWords(idiomatic, target))) return null;
-  return idiomatic;
-}
-
-export function BetterTip({ text }: { text: string }) {
-  return (
-    <section className="anim-up [animation-delay:300ms]">
-      <p className="cap">Ještě líp · nepovinné</p>
-      <p className="mt-1 line-clamp-4 font-serif text-[19px] leading-[1.3] text-pretty sm:text-[26px]">{text}</p>
-    </section>
-  );
-}
-
 /** Everything beyond the essentials: each mistake explained, speed, the phrase to remember… */
 export function DetailsContent(props: {
   grade: Grade | null;
   item: Item;
-  target: string;
+  /** Sentences already on the screen (both sides of the switch): never repeated here. */
+  onScreen: string[];
   metrics: AttemptMetrics;
   inputMode: "voice" | "text";
 }) {
-  const { grade, item, target, metrics, inputMode } = props;
+  const { grade, item, metrics, inputMode } = props;
+  const shown = (t: string) => props.onScreen.some((o) => o && sameWords(o, t));
+  const example = item.reference_answers[0]?.trim() ?? "";
   const errors = grade ? sortErrors(grade.errors) : [];
   const idiomatic = grade?.natural_idiomatic?.trim() ?? "";
   return (
@@ -224,16 +229,16 @@ export function DetailsContent(props: {
           <p className="text-sm leading-relaxed">{grade.avoided_note_cs}</p>
         </div>
       )}
-      {idiomatic && !sameWords(idiomatic, target) && (
+      {idiomatic && !shown(idiomatic) && (
         <div>
           <p className="cap mb-1">Idiomatičtěji</p>
           <p className="font-serif text-lg leading-snug">{idiomatic}</p>
         </div>
       )}
-      {item.reference_answers[0] && (
+      {example && !shown(example) && (
         <div>
           <p className="cap mb-1">Jak by to řekl kolega · příklad</p>
-          <p className="font-serif text-lg leading-snug italic">{item.reference_answers[0]}</p>
+          <p className="font-serif text-lg leading-snug italic">{example}</p>
         </div>
       )}
     </div>

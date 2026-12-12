@@ -21,7 +21,8 @@ afterEach(() => {
 
 function renderDrill(over: Partial<Parameters<typeof Drill>[0]> = {}) {
   const props = {
-    item: item(),
+    // The simple version is the target itself: no "Moje · Jednoduchá" switch unless a test wants one.
+    item: item({ reference_answers: [TARGET, "Friday is not realistic."] }),
     index: 0,
     total: 6,
     sessionId: "sess-1",
@@ -160,7 +161,7 @@ describe("the result screen", () => {
     openDetails();
     expect(screen.getByRole("dialog", { name: "Podrobnosti" })).toBeInTheDocument();
     expect(screen.getByText("Friday's off the table, sorry.")).toBeInTheDocument();
-    expect(screen.getByText("We won't make it by Friday.")).toBeInTheDocument();
+    expect(screen.getAllByText(TARGET)).toHaveLength(1); // the example is the target here: not repeated
     expect(screen.getByText("vysvětlení We")).toBeInTheDocument();
     expect(screen.getByText(/první úhoz 1,5 s/)).toBeInTheDocument();
     expect(screen.getByText("make it by Friday")).toBeInTheDocument();
@@ -223,7 +224,7 @@ describe("the result screen", () => {
   it("a correct, natural answer skips the repeat and moves on by itself", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mockFetch({ "/api/attempts": () => result() });
-    const props = renderDrill();
+    const props = renderDrill({ item: item() }); // its simple version is the answer itself
     await typeAnswer("We won't make it by Friday.");
     expect(screen.getByText("Splněno")).toBeInTheDocument();
     expect(screen.queryByLabelText("Napiš tu větu")).not.toBeInTheDocument();
@@ -238,37 +239,96 @@ describe("the result screen", () => {
     expect(props.onNext).toHaveBeenCalledTimes(1);
   });
 
-  it("a quick answer that passed offers the richer version as an optional tip, not a correction", async () => {
-    const q = item({ mode: "quick_answer", prompt: "Can you finish the card limits screen by Friday?" });
-    mockFetch({
-      "/api/attempts": () =>
-        result({ grade: grade({ target_sentence: "Yes, I can do it by Friday.", natural_idiomatic: "Sure, I'll have it ready by Friday." }) }),
-    });
-    renderDrill({ item: q });
-    await typeAnswer("Yes, I can do it by Friday.");
-    expect(await screen.findByText("Splněno")).toBeInTheDocument();
-    expect(screen.getByText("Ještě líp · nepovinné")).toBeInTheDocument();
-    expect(screen.getByText("Sure, I'll have it ready by Friday.")).toBeInTheDocument();
-    expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument(); // his answer was the target
-    // A long one is cut on the result screen; the details keep it whole.
-    openDetails();
-    expect(screen.getByText("Idiomatičtěji")).toBeInTheDocument();
-  });
+  describe("Moje · Jednoduchá", () => {
+    const SIMPLE = "Sorry, Friday won't work.";
+    const withSimple = item({ reference_answers: [SIMPLE, "Friday is not realistic."] });
+    const versionSwitch = () => screen.queryByRole("radiogroup", { name: "Verze věty" });
+    const checked = () => screen.getByRole("radio", { checked: true }).textContent;
+    const shown = () => screen.getByTestId("target-sentence").textContent;
 
-  it("no tip for a translation, a failed answer or one that must be repeated", async () => {
-    const routes = [
-      { over: {}, it: item() }, // translation
-      { over: { passed: false }, it: item({ mode: "quick_answer" }) },
-      { over: { grade: grade({ ...withErrors, natural_idiomatic: "Sure thing." }) }, it: item({ mode: "quick_answer" }) },
-    ];
-    for (const r of routes) {
-      mockFetch({ "/api/attempts": () => result({ grade: grade({ natural_idiomatic: "Sure thing." }), ...r.over }) });
-      renderDrill({ item: r.it });
-      await typeAnswer("We won't make it");
-      await screen.findByText(/^(Splněno|Nesplněno)$/);
-      expect(screen.queryByText("Ještě líp · nepovinné")).not.toBeInTheDocument();
+    it("after a failed answer his own sentence comes first, after a passed one the simple one", async () => {
+      mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: false }) });
+      renderDrill({ item: withSimple });
+      await typeAnswer();
+      await screen.findByText("Nesplněno");
+      expect(checked()).toBe("Moje");
+      expect(shown()).toBe(TARGET);
       cleanupView();
-    }
+
+      mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: true }) });
+      renderDrill({ item: withSimple });
+      await typeAnswer();
+      await screen.findByText("Splněno");
+      expect(checked()).toBe("Jednoduchá");
+      expect(shown()).toBe(SIMPLE);
+    });
+
+    it("a switch by hand is remembered for the next sentences, whatever the verdict", async () => {
+      mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: true }) });
+      renderDrill({ item: withSimple });
+      await typeAnswer();
+      await screen.findByText("Splněno");
+      fireEvent.click(screen.getByRole("radio", { name: "Moje" }));
+      expect(shown()).toBe(TARGET);
+      expect(JSON.parse(localStorage.getItem("drill-settings-v1")!).targetVersion).toBe("own");
+      cleanupView();
+
+      renderDrill({ item: withSimple });
+      await typeAnswer();
+      await screen.findByText("Splněno");
+      expect(checked()).toBe("Moje");
+    });
+
+    it("the sentence changes in place, and the repeat is checked against the one shown", async () => {
+      const { calls } = mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: false }), "/api/attempts/att-1/repeat": () => ({ passed: true }) });
+      renderDrill({ item: withSimple });
+      await typeAnswer();
+      await screen.findByText("Nesplněno");
+      // Both versions share one cell, so the block keeps the height of the longer one.
+      expect(screen.getByTestId("target-other")).toHaveTextContent(SIMPLE);
+      expect(screen.getByTestId("target-other")).toHaveAttribute("aria-hidden", "true");
+      fireEvent.click(screen.getByRole("radio", { name: "Jednoduchá" }));
+      expect(shown()).toBe(SIMPLE);
+      expect(screen.getByTestId("target-other")).toHaveTextContent(TARGET);
+      const field = screen.getByLabelText("Napiš tu větu");
+      fireEvent.change(field, { target: { value: SIMPLE } });
+      fireEvent.submit(field.closest("form")!);
+      await screen.findByText("Sedí");
+      expect(calls.find((c) => c.url.endsWith("/repeat"))?.body).toEqual({ text: SIMPLE, target: SIMPLE });
+      expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "ok");
+    });
+
+    it("a clean answer can still show the simple one; his own then has the green underline", async () => {
+      vi.useFakeTimers();
+      const props = renderDrill({ item: withSimple });
+      mockFetch({ "/api/attempts": () => result({ grade: grade({ target_sentence: "We won't make it by Friday." }) }) });
+      await typeAnswer("We won't make it by Friday.");
+      expect(screen.getByText("Splněno")).toBeInTheDocument();
+      expect(shown()).toBe(SIMPLE);
+      await act(async () => vi.advanceTimersByTime(cueMs("pass") + 200));
+      expect(ring()).not.toBeNull();
+      // Touching the switch stops the automatic move on.
+      fireEvent.pointerDown(screen.getByRole("radio", { name: "Moje" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Moje" }));
+      expect(shown()).toBe("We won't make it by Friday.");
+      expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "ok");
+      expect(ring()).toBeNull();
+      await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS + 500));
+      expect(props.onNext).not.toHaveBeenCalled();
+    });
+
+    it("no switch when the two say the same or there is no simple version", async () => {
+      for (const refs of [["we will not make it by friday sorry"], []]) {
+        mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: false }) });
+        renderDrill({ item: item({ reference_answers: refs }) });
+        await typeAnswer();
+        await screen.findByText("Nesplněno");
+        expect(versionSwitch()).toBeNull();
+        expect(screen.queryByTestId("target-other")).toBeNull();
+        expect(shown()).toBe(TARGET);
+        cleanupView();
+      }
+    });
   });
 
   it("the clock ticking (a new recorder object and props each second) does not restart the automatic move", async () => {
@@ -495,6 +555,26 @@ describe("voice", () => {
     // Beep, click, verdict (passed), beep, click, repeat confirmation – in that order.
     const freqs = audio.tones.map((t) => Math.round(t.freq));
     expect(freqs).toEqual([880, 1500, 659, 988, 880, 1500, 1319]);
+  });
+
+  it("Jednoduchá after a pass: it is read and repeated; the switch is locked while recording", async () => {
+    const SIMPLE = "Sorry, Friday won't work.";
+    const speech = installFakeSpeech();
+    installFakeAudio();
+    const { calls } = voiceRoutes({ repeats: [SIMPLE], repeatPasses: (t) => t === SIMPLE });
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder, item: item({ reference_answers: [SIMPLE] }) });
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    expect(await screen.findByText("Splněno")).toBeInTheDocument();
+    await waitFor(() => expect(speech.spoken.map((u) => u.text)).toEqual([SIMPLE]));
+    act(() => speech.finishAll());
+    await waitFor(() => expect(zone()).toMatchObject({ shape: "recording" }));
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
+    act(() => recorder.speechEnd("speech_end"));
+    expect(await screen.findByText("Sedí")).toBeInTheDocument();
+    expect(calls.find((c) => c.url.endsWith("/repeat"))?.body).toEqual({ text: SIMPLE, target: SIMPLE });
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeEnabled();
   });
 
   it("the beep is left out of the latency (anchors move past it)", async () => {

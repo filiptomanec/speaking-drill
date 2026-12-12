@@ -316,7 +316,7 @@ export function Trainer({
 function SoundSettings() {
   const settings = useSettings();
   const [open, setOpen] = useState(false);
-  const rows: { key: keyof typeof settings; label: string }[] = [
+  const rows: { key: "sounds" | "autoPlayTarget" | "autoRecordRepeat"; label: string }[] = [
     { key: "sounds", label: "Zvuky (signál k mluvení, tóny verdiktu)" },
     { key: "autoPlayTarget", label: "Přečíst „Řekni to takhle“ nahlas" },
     { key: "autoRecordRepeat", label: "Nahrávat zopakování samo" },

@@ -70,7 +70,7 @@ describe("SaidLine / Details", () => {
 
   it("keeps the tip, explanations, the idiomatic version, the example and speed in a dialog", () => {
     const g = grade({ errors: four, natural_idiomatic: "Friday's not realistic.", avoided_hard_part: true, avoided_note_cs: "Vyhnul ses podmínce." });
-    render(<DetailsWithToggle grade={g} item={item()} target="We won't make it by Friday." metrics={result().metrics} inputMode="text" />);
+    render(<DetailsWithToggle grade={g} item={item()} onScreen={["We can't make it by Friday."]} metrics={result().metrics} inputMode="text" />);
     expect(screen.queryByText("vysvětlení blocker")).not.toBeInTheDocument();
     expect(screen.queryByText("Zapamatuj si")).not.toBeInTheDocument();
     expect(screen.queryByText("Friday's not realistic.")).not.toBeInTheDocument();
@@ -89,8 +89,15 @@ describe("SaidLine / Details", () => {
     expect(screen.getByText("Zapamatuj si")).toBeInTheDocument();
   });
 
+  it("never repeats a sentence that is already on the screen (either side of the switch)", () => {
+    render(<DetailsWithToggle grade={grade({ natural_idiomatic: "Sure thing." })} item={item()} onScreen={["We can't make it.", "We won't make it by Friday."]} metrics={result().metrics} inputMode="text" />);
+    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    expect(screen.queryByText(/Jak by to řekl kolega/)).not.toBeInTheDocument();
+    expect(screen.getByText("Sure thing.")).toBeInTheDocument();
+  });
+
   it("leaves out an idiomatic version that only repeats the target", () => {
-    render(<DetailsWithToggle grade={grade({ natural_idiomatic: "we won't make it by friday" })} item={item()} target="We won't make it by Friday." metrics={result().metrics} inputMode="voice" />);
+    render(<DetailsWithToggle grade={grade({ natural_idiomatic: "we won't make it by friday" })} item={item()} onScreen={["We won't make it by Friday."]} metrics={result().metrics} inputMode="voice" />);
     fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
     expect(screen.queryByText("Idiomatičtěji")).not.toBeInTheDocument();
   });

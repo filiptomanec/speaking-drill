@@ -294,6 +294,31 @@ input:focus-visible {
   animation: fade 0.2s ease-out var(--fix-at, 0.75s) both;
 }
 
+/* "Moje · Jednoduchá": both versions share one grid cell; the outgoing one fades up and away,
+   the incoming one comes up from below a moment later. Only after a switch, not on arrival. */
+.swap-in {
+  animation: swap-in 0.18s ease-out 0.06s both;
+}
+.swap-out {
+  animation: swap-out 0.12s ease-out both;
+}
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes swap-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
 /* "Řekni to takhle": the underline grows while the sentence plays.
    box-decoration-break stays "slice" (the default): the lines of a wrapped sentence then share one
    background, so the underline runs along line 1, then line 2… With "clone" every line grew at once. */
@@ -380,12 +405,14 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .anim-up,
   .strike-fix,
+  .swap-in,
   .sheet-panel,
   .sheet-scrim {
     animation: fade 0.12s ease-out both !important;
   }
   .anim-grow,
   .strike,
+  .swap-out,
   .bar-grow,
   .chart-line,
   .chart-point,

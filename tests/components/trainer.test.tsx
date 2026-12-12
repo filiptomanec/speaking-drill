@@ -177,7 +177,7 @@ describe("sound and automation settings", () => {
     expect([sounds, read, record].map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, true]);
     await user.click(record);
     await user.click(sounds);
-    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: false });
+    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: false, targetVersion: null });
   });
 
   it("the start tap unlocks Web Audio (iOS plays nothing that a tap did not start)", async () => {

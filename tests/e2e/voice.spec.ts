@@ -4,6 +4,8 @@ import { itemNumber, next, repeatVoice, startSession, verdict } from "./helpers"
 // A fake microphone plays tests/fixtures/answer.wav (see fixtures.ts); the server uses the
 // fake transcriber (fixed sentence with word timings) and the fake grader.
 test("a full spoken session: record → grade → target read aloud → repeat records by itself → next", async ({ page }) => {
+  // The fake transcript can only repeat his own sentence: "Moje" (after a pass "Jednoduchá" comes first).
+  await page.addInitScript(() => localStorage.setItem("drill-settings-v1", JSON.stringify({ targetVersion: "own" })));
   await startSession(page, { mode: "Bleskový překlad", input: "Hlas" });
   let answered = 0;
   let done = false;
@@ -37,8 +39,8 @@ test("a full spoken session: record → grade → target read aloud → repeat r
 
 test("the repeat ends by itself after a pause (fake mic: one sentence, then silence)", async ({ page }) => {
   await usePageMic(page, { perRecording: true });
-  await page.addInitScript(() => localStorage.setItem("drill-settings-v1", JSON.stringify({ sounds: true, autoPlayTarget: false, autoRecordRepeat: true })));
-  await startSession(page, { mode: "Bleskový překlad", input: "Hlas" });
+  await page.addInitScript(() => localStorage.setItem("drill-settings-v1", JSON.stringify({ sounds: true, autoPlayTarget: false, autoRecordRepeat: true, targetVersion: "own" })));
+  const items = await startSession(page, { mode: "Bleskový překlad", input: "Hlas" });
   await page.waitForTimeout(1000);
   await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
   await expect(verdict(page)).toBeVisible({ timeout: 20_000 });
@@ -47,7 +49,9 @@ test("the repeat ends by itself after a pause (fake mic: one sentence, then sile
   await expect(page.locator("[data-testid=ink-line]")).toHaveAttribute("data-shape", "recording");
   const checked = await page.waitForResponse((r) => r.url().endsWith("/repeat"), { timeout: 15_000 });
   expect(((await checked.json()) as { passed: boolean }).passed).toBe(true);
-  await expect(page.getByRole("img", { name: /^Věta 2 z \d+$/ })).toBeVisible({ timeout: 5_000 });
+  // Earlier tests can leave a session with a single sentence: then it moves on to the summary.
+  const after = items.length > 1 ? page.getByRole("img", { name: /^Věta 2 z \d+$/ }) : page.getByRole("heading", { name: /správně a včas/ });
+  await expect(after).toBeVisible({ timeout: 5_000 });
 });
 
 test("a quick-answer question is read aloud, then recording starts", async ({ page }) => {

@@ -16,7 +16,9 @@ for (const mode of ["Bleskový překlad", "Rychlá odpověď"] as const) {
       if (answered === 0) {
         // Opening the details stops the automatic move: this item is finished by hand.
         await page.getByRole("button", { name: "Podrobnosti" }).click();
-        await expect(page.getByText("Jak by to řekl kolega · příklad")).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Podrobnosti" })).toBeVisible();
+        // The example is the "Jednoduchá" side of the switch, so the details leave it out.
+        await expect(page.getByText("Jak by to řekl kolega · příklad")).toHaveCount(0);
         await page.keyboard.press("Escape");
         await expect(page.getByRole("dialog")).toHaveCount(0);
         await page.getByLabel("Napiš tu větu").click();

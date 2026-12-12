@@ -12,7 +12,9 @@ export function Segmented<T extends string | number>(props: {
   options: { value: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
-  size?: "md" | "sm";
+  /** xs: the compact one inside a line of text (148 × 32 px, a 44 px touch target). */
+  size?: "md" | "sm" | "xs";
+  disabled?: boolean;
   labelledBy?: string;
 }) {
   const { options, value } = props;
@@ -20,7 +22,7 @@ export function Segmented<T extends string | number>(props: {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
+    if (!step || props.disabled) return;
     e.preventDefault();
     const next = (idx + step + options.length) % options.length;
     props.onChange(options[next].value);
@@ -32,7 +34,10 @@ export function Segmented<T extends string | number>(props: {
       aria-label={props.labelledBy ? undefined : props.label}
       aria-labelledby={props.labelledBy}
       onKeyDown={onKey}
-      className={`relative grid rounded-full border border-line-strong p-[3px] ${props.size === "sm" ? "h-10" : "h-12"}`}
+      aria-disabled={props.disabled || undefined}
+      className={`relative grid rounded-full border border-line-strong p-[3px] transition-opacity ${
+        props.size === "xs" ? "h-8 w-[148px] flex-none" : props.size === "sm" ? "h-10" : "h-12"
+      } ${props.disabled ? "opacity-45" : ""}`}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
       <span
@@ -50,10 +55,11 @@ export function Segmented<T extends string | number>(props: {
           role="radio"
           aria-checked={i === idx}
           tabIndex={i === idx ? 0 : -1}
+          disabled={props.disabled}
           onClick={() => props.onChange(o.value)}
-          className={`seg-opt relative z-[1] rounded-full px-1 text-center font-medium whitespace-nowrap ${props.size === "sm" ? "text-[13px]" : "text-[15px]"} ${
-            i === idx ? "text-white" : "text-ink"
-          }`}
+          className={`seg-opt relative z-[1] rounded-full px-1 text-center font-medium whitespace-nowrap ${props.size === "sm" || props.size === "xs" ? "text-[13px]" : "text-[15px]"} ${
+            props.size === "xs" ? "before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-['']" : ""
+          } ${i === idx ? "text-white" : "text-ink"}`}
         >
           {o.label}
         </button>

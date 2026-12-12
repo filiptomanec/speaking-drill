@@ -4,12 +4,11 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect
 import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, MAX_RESPONSE_CHARS, type InputMode } from "@/lib/config";
 import { needsRepeat, sameWords, targetSentence } from "@/lib/grading/target";
 import { situationName } from "@/lib/situations";
+import { Segmented } from "@/components/segmented";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
 import { Icon, InkLine, type LineShape, MainButton, type Outcome, outcomeOf, Progress } from "@/components/ink";
 import {
-  BetterTip,
-  betterVersion,
   DetailsContent,
   DetailsSheet,
   DetailsToggle,
@@ -21,7 +20,7 @@ import {
   type UnderlineState,
   Verdict,
 } from "./feedback";
-import { getSettings, updateSettings, useSettings } from "./settings";
+import { getSettings, type TargetVersion, updateSettings, useSettings } from "./settings";
 import { playCue, wait } from "./sounds";
 import { preloadSpeech, speak, stopSpeaking, ttsSupported } from "./tts";
 import type { useRecorder } from "./use-recorder";
@@ -662,16 +661,30 @@ function FeedbackView(props: {
   const cancelRecorder = recorder.cancel;
   // After "Nesouhlasím" the parent swaps in the second opinion, so `result` is always current.
   const grade = result.grade;
-  const target = grade ? targetSentence(grade) : "";
+  const ownTarget = grade ? targetSentence(grade) : "";
   const mustRepeat = !!grade && needsRepeat(grade, result.passed);
-  const showTarget = !!target && (mustRepeat || !sameWords(text, target));
-  const speakMs = estimateSpeechMs(target);
 
   const [repeat, setRepeat] = useState<RepeatState>({ name: "idle" });
   const [tries, setTries] = useState(0);
   const [excluded, setExcluded] = useState(false);
-  // Only on a screen with nothing to repeat: it stays short, and a tip never reads as a correction.
-  const better = !mustRepeat && !excluded ? betterVersion(grade, item, result.passed, text, target) : null;
+
+  // "Moje · Jednoduchá": his sentence corrected, or the simple prewritten one (the item's first
+  // reference answer). Only when the two differ; after a failed answer his own comes first,
+  // after a passed one the simple one, unless he picked one by hand (kept for the next items).
+  const simple = item.reference_answers[0]?.trim() ?? "";
+  const hasSwitch = !!grade && !excluded && !!ownTarget && !!simple && !sameWords(simple, ownTarget);
+  const { targetVersion: savedVersion } = useSettings();
+  const [swapped, setSwapped] = useState(false);
+  const version: TargetVersion = hasSwitch ? (savedVersion ?? (result.passed ? "simple" : "own")) : "own";
+  /** The sentence on screen: what is read aloud, underlined and repeated. */
+  const target = version === "simple" ? simple : ownTarget;
+  const otherTarget = hasSwitch ? (version === "simple" ? ownTarget : simple) : "";
+  // A clean answer hides the block (nothing to correct) unless there is a simple version to offer.
+  const clean = !!ownTarget && sameWords(text, ownTarget);
+  const showTarget = !!ownTarget && (mustRepeat || !clean || hasSwitch);
+  const speakMs = estimateSpeechMs(target);
+  /** The sentence the last repeat passed against (a switch afterwards does not carry the tick). */
+  const [passedFor, setPassedFor] = useState<string | null>(null);
   const [dispute, setDispute] = useState<{
     state: "idle" | "loading" | "done" | "error";
     message?: string;
@@ -782,6 +795,7 @@ function FeedbackView(props: {
     setTries(n);
     setRepeat({ name: "result", passed, said });
     if (passed) {
+      setPassedFor(target);
       playCue("repeatOk");
       if (autoRef.current) setAutoNext(REPEAT_ADVANCE_MS);
       return;
@@ -1121,7 +1135,29 @@ function FeedbackView(props: {
     }
   }
 
-  const underline: UnderlineState = repeat.name === "result" && repeat.passed ? "ok" : playing && !voiceLoading ? "playing" : "idle";
+  // Green once repeated, and for a clean answer while his own sentence is the one shown.
+  const underline: UnderlineState =
+    (done && passedFor === target) || (clean && result.passed && version === "own") ? "ok" : playing && !voiceLoading ? "playing" : "idle";
+  const locked = repeat.name === "recording" || repeat.name === "checking";
+  const switcher = hasSwitch ? (
+    <Segmented<TargetVersion>
+      label="Verze věty"
+      size="xs"
+      disabled={locked}
+      options={[
+        { value: "own", label: "Moje" },
+        { value: "simple", label: "Jednoduchá" },
+      ]}
+      value={version}
+      onChange={(v) => {
+        if (locked || v === version) return;
+        turnAside(); // stops the voice and the automatic move on
+        if (repeat.name === "result" && !repeat.passed) setRepeat({ name: "idle" });
+        setSwapped(true);
+        updateSettings({ targetVersion: v });
+      }}
+    />
+  ) : null;
 
   return (
     <div className="flex flex-1 flex-col">
@@ -1150,7 +1186,16 @@ function FeedbackView(props: {
 
       {grade && showTarget && !excluded && (
         <div className="mt-3 short:mt-2 sm:mt-6">
-          <TargetBlock target={target} underline={underline} speakMs={speakMs} playing={playing} onPlay={ttsSupported() ? () => void togglePlay() : null}>
+          <TargetBlock
+            target={target}
+            other={otherTarget}
+            switcher={switcher}
+            swapped={swapped}
+            underline={underline}
+            speakMs={speakMs}
+            playing={playing}
+            onPlay={ttsSupported() ? () => void togglePlay() : null}
+          >
             {mustRepeat && inputMode === "text" && (
               <TextRepeat
                 state={repeat}
@@ -1162,12 +1207,6 @@ function FeedbackView(props: {
               />
             )}
           </TargetBlock>
-        </div>
-      )}
-
-      {better && (
-        <div className="mt-3 short:mt-2 sm:mt-6">
-          <BetterTip text={better} />
         </div>
       )}
 
@@ -1208,7 +1247,7 @@ function FeedbackView(props: {
           ) : null
         }
       >
-        <DetailsContent grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} />
+        <DetailsContent grade={grade} item={item} onScreen={showTarget && !excluded ? [target, otherTarget] : []} metrics={result.metrics} inputMode={inputMode} />
       </DetailsSheet>
     </div>
   );

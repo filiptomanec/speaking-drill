@@ -10,9 +10,16 @@ export type DrillSettings = {
   autoPlayTarget: boolean;
   /** Voice mode: start recording the repeat on its own (it also ends on its own after a pause). */
   autoRecordRepeat: boolean;
+  /**
+   * "Řekni to takhle": the learner's own sentence corrected, or the simple prewritten one.
+   * Null until he picks one by hand; until then it follows the verdict.
+   */
+  targetVersion: TargetVersion | null;
 };
 
-export const DEFAULT_SETTINGS: DrillSettings = { sounds: true, autoPlayTarget: true, autoRecordRepeat: true };
+export type TargetVersion = "own" | "simple";
+
+export const DEFAULT_SETTINGS: DrillSettings = { sounds: true, autoPlayTarget: true, autoRecordRepeat: true, targetVersion: null };
 const KEY = "drill-settings-v1";
 
 let current: DrillSettings | null = null;
