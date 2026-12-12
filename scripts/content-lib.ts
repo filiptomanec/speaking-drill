@@ -155,7 +155,7 @@ Exercise type "translation":
 Exercise type "quick_answer":
 - "prompt": what the other person says to him, in direct speech, in English, with ONE question (at most one question mark). For example "Can you see my screen?" – not a description of a scenario such as "How would you respond if…", "What would you say…", "Imagine…" or "Suppose…". In a job interview use the kinds of questions interviewers really ask ("Tell me a bit about yourself.", "Why are you looking for a new job?", "Tell me about a time you disagreed with a colleague."), not hypothetical scenarios.
 - He sees only the question and the context line, nothing else. A short, direct answer to the question must count as a full answer. So if the item trains a particular move (refusing with a reason, disagreeing, checking what something means, offering an alternative), the question itself must ask for it, or the context must say his position in one short sentence after a dash or a full stop, e.g. "Kolega chce mergnout opravu bez testů. Nesouhlasíš – řekni proč." or "Manažer se ptá na termín. Nejdřív si ujasni, co znamená „hotové“." Never write example answers that rely on an intention the learner cannot see.
-- If the question points at a particular situation he cannot see (this task, the bug, my PR, this screen, the build, what he did yesterday, what he is doing right now, whether a plan is realistic), the context must also give 2–3 facts of that situation as short Czech notes, so that he knows what to answer, e.g. "Refinement, ptá se product owner. Úkol: UI, napojení na API a testy. Backend ještě není hotový." Write the facts as notes, not as a ready sentence to translate, and do not hint the English wording. Both example answers use these facts and add nothing that contradicts them. Questions about his own experience, opinion or general knowledge (a job interview, small talk, "How do you usually…") need no facts.
+- If the question points at a particular situation he cannot see (this task, the bug, my PR, this screen, the build, what he did yesterday, what he is doing right now, whether a plan is realistic), the context must also give 2–3 facts of that situation as short Czech notes, so that he knows what to answer. When the question asks him to choose ("Which part…?", "Which option…?", "What should we do first?") and does not name the options itself, the context lists 2–3 options after a colon, e.g. "Refinement, ptá se product owner. Úkol: UI, napojení na API a testy. Backend ještě není hotový." or "Incident, ptá se vedoucí. Možnosti: zjistit dopad, rollback, vypnout flag." For any other question about the situation, the context says what thing they are talking about and what state it is in, e.g. "Standup, ptá se PO. Obrazovka portfolia: chybí opravit loading stav a projít review." Write the facts as notes, not as a ready sentence to translate, and do not hint the English wording. Both example answers use these facts and add nothing that contradicts them. Questions about his own experience, opinion or general knowledge (a job interview, small talk, "How do you usually…") need no facts.
 - "context": in Czech, who is speaking and where, plus the facts and his position when the item needs them (see above). At most two short sentences and ${MAX_QUICK_CONTEXT} characters, because it is shown under the question on a phone.
 - "meaning_units": 2–3 optional ideas for a richer answer, each {type: "point", value} in English. They are suggestions, not requirements.
 - "reference_answers": exactly 2 example answers in the first person, made of short spoken sentences and plausible for his profile. Each one starts with a direct answer to the question (yes / no / a time / a choice) and only then adds a reason or a detail. The first one is short: one or two sentences.
@@ -249,6 +249,13 @@ const STANCE_CUE = /[.!]\s+\S|\s[–-]\s\S/;
 /** A question about a scene he cannot see: "this task", "my PR", "the build", "What happened?", "Is that realistic?" */
 const SCENE_REFERENCE =
   /\b(this|that|these|the|my|your|our)\s+(task|story|ticket|bug|fix|crash|incident|issue|pr|pull request|review|screen|build|release|feature|estimate|endpoint|api|spec|designs?|refactor|sprint|demo|chart|plan)\b|\bwhat (are|were) you (doing|working on)\b|\bwhat did you (get done|do) yesterday\b|\bwhat happened\b|\bis (that|it|this) realistic\b|\bwhere are you with\b|\bnext steps\b/i;
+/** A question that asks him to pick one of several things. */
+const CHOICE_QUESTION =
+  /^\s*(so,?\s+|okay,?\s+)?which\b|\bwhich (part|one|option|design|story|approach)\b|\bwhat (should|do) we do (first|now)\b|\bwhat do you (suggest|propose)\b/i;
+/** The question names the options itself: "…: roll back, turn off the flag, or ship a hotfix?" */
+const OPTIONS_IN_QUESTION = /\bor\b/i;
+/** A list of options in the context: "Možnosti: zjistit dopad, rollback, vypnout flag." */
+const OPTIONS_CUE = /:[^.]*(,|\s(a|nebo)\s)/;
 /** A context line that goes on after who is speaking: a second sentence or a list after a colon. */
 const FACTS_CUE = /[.:]\s+\S/;
 
@@ -286,6 +293,9 @@ export function checkItem(cell: Cell, item: GeneratedItem, known: Known = emptyK
     // An interviewer asks about his own experience ("What happened?"), which he knows.
     if (cell.situation.key !== "interview" && SCENE_REFERENCE.test(prompt) && !FACTS_CUE.test(item.context.trim())) {
       problems.push("question about a scene he cannot see: the context must give its facts");
+    }
+    if (cell.situation.key !== "interview" && CHOICE_QUESTION.test(prompt) && !OPTIONS_IN_QUESTION.test(prompt) && !OPTIONS_CUE.test(item.context)) {
+      problems.push("question asks him to choose: the context must list the options");
     }
     if (item.context.trim().length > MAX_QUICK_CONTEXT) problems.push(`context is longer than ${MAX_QUICK_CONTEXT} characters`);
     if (CZECH_LETTERS.test(prompt)) problems.push("quick-answer prompt is not English");
