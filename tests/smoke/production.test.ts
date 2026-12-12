@@ -6,7 +6,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 
-const BASE = (process.env.SMOKE_URL ?? "https://english-training-app-two.vercel.app").replace(/\/$/, "");
+const BASE = (process.env.SMOKE_URL ?? "https://english.filiptomanec.cz").replace(/\/$/, "");
 const PASSWORD = process.env.SMOKE_PASSWORD ?? process.env.APP_PASSWORD ?? "";
 const get = (path: string, init?: RequestInit) => fetch(`${BASE}${path}`, { redirect: "manual", ...init });
 

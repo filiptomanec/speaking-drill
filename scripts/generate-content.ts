@@ -5,6 +5,7 @@
  *   pnpm content:generate                # ~300 items in 5 rounds
  *   pnpm content:generate --total 60 --rounds 2
  *   pnpm content:generate --dry-run      # prints one prompt, calls nothing
+ *   pnpm content:generate --max-usd 8    # stops before a round that could pass the budget (default 10)
  *
  * Variety is controlled by code: each request gets one cell of the matrix
  * situation × communicative function × grammar target × level, plus recent
@@ -28,6 +29,17 @@ const argValue = (name: string, def: number) => {
 const TOTAL = argValue("total", 300);
 const ROUNDS = argValue("rounds", 5);
 const DRY = args.includes("--dry-run");
+const MAX_USD = argValue("max-usd", 10);
+
+// Batch prices (50 % of the standard rate), USD per million tokens. Cache writes 1.25 x input.
+const BATCH_PRICE = { input: 2, output: 10, cacheRead: 0.1 };
+type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+const usd = (u: Usage) =>
+  (u.input_tokens * BATCH_PRICE.input +
+    (u.cache_creation_input_tokens ?? 0) * BATCH_PRICE.input * 1.25 +
+    (u.cache_read_input_tokens ?? 0) * BATCH_PRICE.cacheRead +
+    u.output_tokens * BATCH_PRICE.output) /
+  1e6;
 
 async function main() {
   const existing = await db
@@ -47,9 +59,17 @@ async function main() {
   const client = new Anthropic();
   mkdirSync("content", { recursive: true });
   let inserted = 0;
+  let spent = 0;
+  let requested = 0;
 
   for (let round = 1; round <= ROUNDS && inserted < TOTAL; round++) {
     const n = Math.min(perRound, TOTAL - inserted);
+    // Stop before a round whose expected cost (from the rounds so far, with headroom) would pass the budget.
+    const perRequest = requested ? spent / requested : 0;
+    if (spent + perRequest * n * 1.5 > MAX_USD) {
+      console.warn(`Stopping before round ${round}: spent $${spent.toFixed(2)}, next round about $${(perRequest * n).toFixed(2)}, budget $${MAX_USD}.`);
+      break;
+    }
     const cells = drawCells(n, usedKeys);
     const requests = cells.map((cell, i) => ({
       custom_id: `r${round}-${i}`,
@@ -71,6 +91,8 @@ async function main() {
     }
 
     const rows: (typeof schema.items.$inferInsert)[] = [];
+    let roundUsd = 0;
+    const tokens = { input: 0, output: 0 };
     for await (const result of await client.messages.batches.results(batch.id)) {
       const idx = Number(result.custom_id.split("-")[1]);
       const cell = cells[idx];
@@ -79,6 +101,9 @@ async function main() {
         continue;
       }
       const msg = result.result.message;
+      roundUsd += usd(msg.usage);
+      tokens.input += msg.usage.input_tokens + (msg.usage.cache_read_input_tokens ?? 0) + (msg.usage.cache_creation_input_tokens ?? 0);
+      tokens.output += msg.usage.output_tokens;
       if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") {
         console.warn(`  ${result.custom_id}: ${msg.stop_reason}`);
         continue;
@@ -102,9 +127,14 @@ async function main() {
       await db.insert(schema.items).values(rows);
     }
     inserted += rows.length;
-    console.log(`  inserted ${rows.length} (total ${inserted})`);
+    spent += roundUsd;
+    requested += requests.length;
+    console.log(
+      `  inserted ${rows.length} (total ${inserted}); tokens in ${tokens.input} / out ${tokens.output}; ` +
+        `round $${roundUsd.toFixed(3)} ($${(roundUsd / requests.length).toFixed(4)} per request), total $${spent.toFixed(2)}`,
+    );
   }
-  console.log(`Done: ${inserted} items.`);
+  console.log(`Done: ${inserted} items, about $${spent.toFixed(2)}.`);
 }
 
 main().catch((e) => {

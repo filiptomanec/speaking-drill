@@ -8,7 +8,7 @@ export const MODELS = {
   transcriber: "deepgram/nova-3",
 } as const;
 
-export const GRADER_PROMPT_VERSION = "grader-v1";
+export const GRADER_PROMPT_VERSION = "grader-v2";
 export const CONTENT_PROMPT_VERSION = "content-v1";
 
 /** Safety net against a runaway loop: max gradings (incl. disputes) per day. */
@@ -20,8 +20,13 @@ export const MAX_RESPONSE_CHARS = 3000;
 /** Same safety net for Deepgram: transcriptions (answers and repeats) per UTC day. */
 export const DAILY_TRANSCRIBE_LIMIT = Number(process.env.DAILY_TRANSCRIBE_LIMIT ?? 600);
 
-/** Gap between two words counted as a pause (raw word timings are stored). */
-export const PAUSE_THRESHOLD_MS = 700;
+/**
+ * Gap between two words' timestamps counted as a pause (raw word timings are stored).
+ * Deepgram stretches a word's end over the silence after it, so a timestamp gap is about
+ * 0.35–0.55 s shorter than the real silence (measured: 0.68 s → 0.24, 1.02 s → 0.48, 1.54 s → 1.20).
+ * 350 ms of gap ≈ 0.75 s of real silence.
+ */
+export const PAUSE_THRESHOLD_MS = 350;
 
 /** "Včas" thresholds. Raw timings are stored, so these can change later. */
 export const ON_TIME = {

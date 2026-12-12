@@ -2,7 +2,7 @@
 
 Osobní PWA pro trénink mluvené angličtiny: rychlá odpověď na otázku a bleskový překlad české pracovní věty.
 
-- Produkce: https://english-training-app-two.vercel.app (přístup jen s heslem z `APP_PASSWORD`)
+- Produkce: https://english.filiptomanec.cz (přístup jen s heslem z `APP_PASSWORD`; záložní adresa https://english-training-app-two.vercel.app)
 - Stack:
   - Next.js 16 (App Router, Cache Components)
   - Neon Postgres + Drizzle
@@ -67,6 +67,7 @@ pnpm content:generate --total 300 --rounds 5
 - Pro náhled bez zápisu přidej `--dry-run`.
 - Každé kolo čeká na dokončení batche, obvykle pár minut.
 - Věty se ukládají do DB i do `content/generated.jsonl`.
+- Po každém kole skript vypíše tokeny a cenu z `usage`. Před kolem, které by mohlo přesáhnout rozpočet, skončí (`--max-usd`, výchozí 10).
 
 ## Databáze
 

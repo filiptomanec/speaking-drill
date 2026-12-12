@@ -41,8 +41,8 @@ describe("speechMetrics", () => {
   it("counts fillers, pauses over the threshold and the longest gap", () => {
     const m = speechMetrics({ words, recordingOffsetMs: 0, referenceWordCount: 5, mode: "quick_answer" });
     expect(m.fillerCount).toBe(2);
-    // gaps: 0.4 (um→we), 0.1, 0.05, 0.05, 1.0 (uh→delay), 0.1 → one pause ≥ 700 ms
-    expect(m.pauseCount).toBe(1);
+    // gaps: 0.4 (um→we), 0.1, 0.05, 0.05, 1.0 (uh→delay), 0.1 → two pauses ≥ 350 ms
+    expect(m.pauseCount).toBe(2);
     expect(m.longestPauseMs).toBe(1000);
   });
 
@@ -69,7 +69,20 @@ describe("speechMetrics", () => {
   });
 
   it("respects a custom pause threshold", () => {
-    const m = speechMetrics({ words, recordingOffsetMs: 0, referenceWordCount: 5, mode: "quick_answer", pauseThresholdMs: 300 });
+    const m = speechMetrics({ words, recordingOffsetMs: 0, referenceWordCount: 5, mode: "quick_answer", pauseThresholdMs: 900 });
+    expect(m.pauseCount).toBe(1);
+  });
+
+  it("counts ~1 s hesitations in real Deepgram timestamps (word ends absorb part of the silence)", () => {
+    // Deepgram nova-3 on `say` speech with real silences of 0.68 s, 1.02 s and 1.54 s.
+    const real = [
+      w("i", 0, 0.16), w("think", 0.16, 0.4), w("we", 0.4, 0.64), w("should", 0.64, 1.28),
+      w("move", 1.52, 1.84), w("it", 1.84, 2.0), w("to", 2.0, 2.16), w("the", 2.16, 2.24), w("next", 2.24, 2.48), w("release", 2.48, 3.36),
+      w("because", 3.84, 4.4), w("it", 4.4, 4.64), w("is", 4.64, 5.2),
+      w("quite", 6.4, 6.72), w("risky", 6.72, 7.12),
+    ];
+    const m = speechMetrics({ words: real, recordingOffsetMs: 0, referenceWordCount: 10, mode: "translation" });
+    // The 1.02 s and 1.54 s silences count; the 0.68 s one (gap 0.24 s) is just a breath.
     expect(m.pauseCount).toBe(2);
   });
 });

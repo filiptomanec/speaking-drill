@@ -46,7 +46,7 @@ Do not list stylistic preferences or alternative wordings as errors. A wrong wor
 natural | understandable_but_unnatural | awkward
 
 ## minimal_correction
-His own answer with the smallest edits needed to make it correct. Keep his structure, vocabulary and word choices whenever they are acceptable; do NOT rewrite it into a reference. If it is already correct, return it unchanged (cleaned of fillers and false starts). For quick_answer keep his content; fix only language. For no_answer use the first reference.
+His own answer with the smallest edits needed to make it correct. Keep his structure, vocabulary and word choices whenever they are acceptable; do NOT rewrite it into a reference. Apply every correction you listed in "errors" (he will repeat this sentence aloud, so it must not contain an error you reported); if you would leave something as it is, do not list it as an error. If it is already correct, return it unchanged (cleaned of fillers and false starts). For quick_answer keep his content; fix only language. For no_answer use the first reference.
 
 ## natural versions
 - natural_simple – how a fluent colleague would say the same thing simply (short, easy to say aloud).
@@ -73,7 +73,7 @@ Similar words, different meaning – must NOT pass:
 - Czech: "Měli bychom to otestovat, než to pošleme." Answer: "We tested it before we sent it." → meaning wrong (a recommendation became a past fact).
 - Question: "What was the hardest bug you fixed recently?" Answer: "Yes, I like React Native, it is good framework." → meaning wrong (does not answer the question).
 
-Write every *_cs field in natural, friendly Czech. Write corrections and versions in English. Return only the structured result.`;
+Write every *_cs field in natural, friendly Czech, with no English words except the English phrases you quote. Write corrections and versions in English. Return only the structured result.`;
 
 export function buildGradeUserMessage(
   item: Item,
