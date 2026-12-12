@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SpeechEndDetector, type SpeechEndEvent } from "@/lib/speech-end";
+import { captureEnded, isIOS, type MicRelease, prepareForCapture, registerMicRelease } from "./audio-route";
+import { logAudio } from "./client-log";
 import { audioContext } from "./sounds";
 
 function pickMimeType() {
@@ -17,9 +19,15 @@ export type StartOptions = {
   onSpeechEnd?: (event: SpeechEndEvent) => void;
 };
 
+/** A stream whose track is muted or ended records silence. */
+function usable(stream: MediaStream) {
+  return stream.getAudioTracks().some((t) => t.readyState === "live" && !t.muted);
+}
+
 /**
- * Keeps one microphone stream for the whole session (fewer permission prompts on iOS)
- * and records clips with MediaRecorder. `startedAt` is a performance.now() timestamp.
+ * Records clips with MediaRecorder. `startedAt` is a performance.now() timestamp.
+ * The microphone stream is kept for the whole session, except on iOS: there it is let go
+ * after every recording and before the page speaks (see audio-route.ts).
  */
 export function useRecorder() {
   const streamRef = useRef<MediaStream | null>(null);
@@ -30,17 +38,46 @@ export function useRecorder() {
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const analyserRef = useRef<{ src: MediaStreamAudioSourceNode; analyser: AnalyserNode; raf: number } | null>(null);
+  const peakRef = useRef(0);
+
+  /** Lets the microphone go, unless a recording is running. */
+  const releaseStream = useCallback((): MicRelease => {
+    if (recRef.current && recRef.current.state !== "inactive") return "busy";
+    const stream = streamRef.current;
+    if (!stream) return "none";
+    stream.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    captureEnded();
+    logAudio("mic_release");
+    return "released";
+  }, []);
+
+  useEffect(() => registerMicRelease(releaseStream), [releaseStream]);
 
   const ensureStream = useCallback(async () => {
-    if (streamRef.current && streamRef.current.getAudioTracks().some((t) => t.readyState === "live")) {
-      return streamRef.current;
+    const existing = streamRef.current;
+    if (existing && usable(existing)) return existing;
+    if (existing) {
+      // Muted (iOS does that when speech synthesis plays) or ended: start over.
+      logAudio("mic_stale", { tracks: existing.getAudioTracks().map((t) => `${t.readyState}${t.muted ? "+muted" : ""}`) });
+      existing.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Tento prohlížeč nepodporuje nahrávání zvuku.");
     }
+    prepareForCapture();
+    const t0 = performance.now();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    const track = stream.getAudioTracks()[0];
+    if (track) {
+      track.onmute = () => logAudio("track_mute");
+      track.onunmute = () => logAudio("track_unmute");
+      track.onended = () => logAudio("track_ended");
+    }
+    logAudio("mic_acquire", { ms: Math.round(performance.now() - t0), muted: track?.muted ?? null, ios: isIOS() });
     streamRef.current = stream;
     return stream;
   }, []);
@@ -51,7 +88,9 @@ export function useRecorder() {
     try {
       const ctx = audioContext();
       if (!ctx) return;
-      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      // iOS also has "interrupted" (after a route change): anything but running needs a resume.
+      if (ctx.state !== "running") ctx.resume().catch(() => {});
+      peakRef.current = 0;
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -64,8 +103,12 @@ export function useRecorder() {
         for (const v of data) sum += ((v - 128) / 128) ** 2;
         const level = Math.min(1, Math.sqrt(sum / data.length) * 4);
         setLevel(level);
+        if (level > peakRef.current) peakRef.current = level;
         const event = detector?.push(level, performance.now());
-        if (event) opts?.onSpeechEnd?.(event);
+        if (event) {
+          logAudio("speech_end", { reason: detector?.reason, peak: round3(detector?.peakLevel), floor: round3(detector?.noiseFloor) });
+          opts?.onSpeechEnd?.(event);
+        }
         if (analyserRef.current) analyserRef.current.raf = requestAnimationFrame(tick);
       };
       analyserRef.current = { src, analyser, raf: requestAnimationFrame(tick) };
@@ -106,6 +149,7 @@ export function useRecorder() {
     recRef.current = rec;
     setRecording(true);
     startMeter(stream, opts);
+    logAudio("rec_start", { mimeType: rec.mimeType || mimeType, ctx: audioContext()?.state ?? null, autoEnd: !!opts?.onSpeechEnd });
     return started;
   }, [ensureStream, startMeter]);
 
@@ -120,8 +164,18 @@ export function useRecorder() {
     recRef.current = null;
     const type = rec.mimeType || chunksRef.current[0]?.type || "audio/webm";
     const blob = new Blob(chunksRef.current, { type });
-    return { blob, mimeType: type, startedAt: startedAtRef.current, durationMs: performance.now() - startedAtRef.current };
-  }, [stopMeter]);
+    const durationMs = performance.now() - startedAtRef.current;
+    const track = streamRef.current?.getAudioTracks()[0];
+    logAudio("rec_stop", {
+      ms: Math.round(durationMs),
+      bytes: blob.size,
+      peak: round3(peakRef.current),
+      muted: track?.muted ?? null,
+      ctx: audioContext()?.state ?? null,
+    });
+    if (isIOS()) releaseStream();
+    return { blob, mimeType: type, startedAt: startedAtRef.current, durationMs };
+  }, [stopMeter, releaseStream]);
 
   const cancel = useCallback(() => {
     const rec = recRef.current;
@@ -132,15 +186,19 @@ export function useRecorder() {
     recRef.current = null;
     stopMeter();
     setRecording(false);
-  }, [stopMeter]);
+    if (isIOS()) releaseStream();
+  }, [stopMeter, releaseStream]);
 
   const release = useCallback(() => {
     cancel();
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-  }, [cancel]);
+    releaseStream();
+  }, [cancel, releaseStream]);
 
   useEffect(() => release, [release]);
 
   return { start, stop, cancel, release, ensureStream, recording, level, error, setError };
+}
+
+function round3(n: number | undefined) {
+  return n === undefined || !Number.isFinite(n) ? null : Math.round(n * 1000) / 1000;
 }

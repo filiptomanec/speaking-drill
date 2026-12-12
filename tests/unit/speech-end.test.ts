@@ -69,9 +69,23 @@ describe("SpeechEndDetector", () => {
     expect(d.heardSpeech).toBe(false);
   });
 
-  it("never decides on a dead signal (suspended AudioContext feeds zeros)", () => {
+  it("a dead meter (suspended AudioContext feeds zeros) ends late and leaves it to the transcript", () => {
     const d = new SpeechEndDetector();
-    expect(feed(d, 0, 40_000, 0).event).toBeNull();
+    const r = feed(d, 0, 40_000, 0);
+    expect(r.event).toBe("speech_end");
+    expect(r.at).toBeGreaterThanOrEqual(15_000);
+    expect(d.reason).toBe("dead_signal");
+  });
+
+  it("says why it ended", () => {
+    const d = new SpeechEndDetector();
+    expect(d.reason).toBeNull();
+    feed(d, 0.01, 1000, 0);
+    feed(d, 0.4, 1500, 1000);
+    feed(d, 0.01, 2000, 2500);
+    expect(d.reason).toBe("silence");
+    expect(d.peakLevel).toBe(0.4);
+    expect(d.noiseFloor).toBe(0.01);
   });
 
   it("empty first frames do not hide the room noise", () => {

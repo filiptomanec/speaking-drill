@@ -20,6 +20,8 @@ export type SpeechEndOptions = {
   ignoreMs: number;
   /** Hard stop after speech, for a room whose noise never drops. */
   maxMs: number;
+  /** The meter is dead (only zeros, e.g. an interrupted AudioContext): end after this long anyway. */
+  deadSignalMs: number;
 };
 
 export const SPEECH_END_DEFAULTS: SpeechEndOptions = {
@@ -30,6 +32,7 @@ export const SPEECH_END_DEFAULTS: SpeechEndOptions = {
   noSpeechMs: 10_000,
   ignoreMs: 600,
   maxMs: 25_000,
+  deadSignalMs: 15_000,
 };
 
 /** Speech and quiet bars as a share of the loudest level heard, so a quiet microphone works too. */
@@ -49,6 +52,7 @@ export class SpeechEndDetector {
   private lastLoudT = 0;
   private signal = false;
   private fired = false;
+  private why: "silence" | "max" | "no_speech" | "dead_signal" | null = null;
 
   constructor(opts: Partial<SpeechEndOptions> = {}) {
     this.opts = { ...SPEECH_END_DEFAULTS, ...opts };
@@ -64,8 +68,8 @@ export class SpeechEndDetector {
     }
     const dt = Math.min(100, Math.max(0, t - this.lastT));
     this.lastT = t;
-    // A suspended AudioContext feeds exact zeros: without any signal, never decide anything.
-    // Zeros (also the first empty frames) say nothing about the room noise either.
+    // A suspended AudioContext feeds exact zeros; they (and the first empty frames) say
+    // nothing about the room noise.
     if (level > 0.002) {
       this.signal = true;
       this.floor = Math.min(this.floor, level);
@@ -84,15 +88,29 @@ export class SpeechEndDetector {
     if (level >= quiet) this.lastLoudT = t;
 
     const heard = this.speechMs >= this.opts.minSpeechMs;
-    const ended =
-      (heard && t - this.lastLoudT >= this.opts.silenceMs) ||
-      (heard && elapsed >= this.opts.maxMs) ||
-      (!heard && this.signal && elapsed >= this.opts.noSpeechMs);
-    if (ended) {
+    if (heard && t - this.lastLoudT >= this.opts.silenceMs) this.why = "silence";
+    else if (heard && elapsed >= this.opts.maxMs) this.why = "max";
+    else if (!heard && this.signal && elapsed >= this.opts.noSpeechMs) this.why = "no_speech";
+    // The meter may be dead while the recorder still gets sound: do not hang, let the transcript decide.
+    else if (!this.signal && elapsed >= this.opts.deadSignalMs) this.why = "dead_signal";
+    if (this.why) {
       this.fired = true;
       return "speech_end";
     }
     return null;
+  }
+
+  /** Why the recording ended (null until it has). */
+  get reason() {
+    return this.why;
+  }
+
+  get peakLevel() {
+    return this.peak;
+  }
+
+  get noiseFloor() {
+    return Number.isFinite(this.floor) ? this.floor : 0;
   }
 
   get heardSpeech() {
