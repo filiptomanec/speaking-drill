@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ink";
 import { answersLabel, FOCUS_MIN_ANSWERS, type FocusExample, windowLabel } from "@/lib/focus";
+import { budgetLabel } from "@/lib/focus-ai";
 import type { FocusCard, FocusView } from "@/lib/server/focus";
 import { situationName } from "@/lib/situations";
 import { dayLabel } from "@/lib/stats";
@@ -265,7 +266,7 @@ export function FocusSection({ view, input }: { view: FocusView; input: InputMod
             <p className="text-[13px] text-muted">
               {
                 {
-                  budget: "Měsíční rozpočet na AI je vyčerpaný. Pravidla u bodů jsou z hodnocení jednotlivých vět.",
+                  budget: "Na shrnutí od AI tento měsíc nezbývá rozpočet.",
                   no_ai: "Shrnutí od AI teď není k dispozici.",
                   failed: "Shrnutí se nepovedlo napsat, zkusím to znovu později.",
                   later: "Shrnutí napíšu po dalších odpovědích.",
@@ -275,6 +276,32 @@ export function FocusSection({ view, input }: { view: FocusView; input: InputMod
           )}
         </Row>
       </div>
+      {view.budget && <BudgetNote budget={view.budget} fromAi={view.fromAi} lastAiAt={view.lastAiAt} />}
     </section>
+  );
+}
+
+const monthDay = new Intl.DateTimeFormat("cs-CZ", { day: "numeric", month: "long", timeZone: "Europe/Prague" });
+
+/** "Tipy od AI: 0,03 z 2 USD tento měsíc"; once spent, what that means for the cards and when it renews. */
+function BudgetNote({ budget, fromAi, lastAiAt }: { budget: NonNullable<Extract<FocusView, { state: "ready" }>["budget"]>; fromAi: boolean; lastAiAt: Date | null }) {
+  const amount = budgetLabel(budget.spentUsd, budget.limitUsd);
+  if (!budget.exhausted) {
+    return (
+      <p className="mt-3 text-xs text-faint" data-testid="focus-budget">
+        Tipy od AI: {amount} tento měsíc
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-[10px] bg-wash px-3 py-2.5 text-[13px] leading-normal" data-testid="focus-budget" data-exhausted="">
+      <p className="font-semibold">Rozpočet na tipy od AI je vyčerpaný ({amount} tento měsíc).</p>
+      <p className="mt-0.5 text-muted">
+        {fromAi && lastAiAt
+          ? `Nové rozbory od AI se nedělají, karty jsou z posledního rozboru (${dayLabel(lastAiAt)}).`
+          : "Karty teď běží bez AI: témata a pravidla jsou spočítané z hodnocení jednotlivých vět."}{" "}
+        Rozpočet se obnoví {monthDay.format(budget.resetsAt)}.
+      </p>
+    </div>
   );
 }

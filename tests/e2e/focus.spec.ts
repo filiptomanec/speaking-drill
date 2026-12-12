@@ -24,6 +24,8 @@ test("cards with his own mistakes, a rule and Procvičit; the AI version follows
   await expect(first).toContainText("in a few hours");
   await expect(first.getByTestId("focus-rule")).toBeVisible();
   await expect(first.getByRole("link", { name: "Procvičit" })).toBeVisible();
+  // This month's AI spend, quietly under the rows.
+  await expect(page.getByTestId("focus-budget")).toHaveText(/^Tipy od AI: \d+,\d{2} z 2 USD tento měsíc$/);
   // Nothing sticks out of a phone screen.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 

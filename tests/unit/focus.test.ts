@@ -10,7 +10,7 @@ import {
   usedPhrase,
   weakSituations,
 } from "@/lib/focus";
-import { buildFocusInput, costUsd, focusRefreshDue, resolveFocusOutput, worstCaseCostUsd } from "@/lib/focus-ai";
+import { budgetLabel, buildFocusInput, costUsd, focusRefreshDue, parseBudget, resolveFocusOutput, worstCaseCostUsd } from "@/lib/focus-ai";
 import type { Grade, GradeError } from "@/lib/types";
 
 const NOW = new Date("2026-12-12T20:00:00Z");
@@ -228,6 +228,20 @@ describe("the AI part", () => {
     expect(costUsd("claude-sonnet-5-5", { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 10_000 })).toBeCloseTo(0.002, 6);
     expect(costUsd("mystery", { input_tokens: 1_000_000, output_tokens: 0 })).toBe(5);
     expect(worstCaseCostUsd(30_000)).toBeGreaterThan(costUsd("claude-sonnet-5-5", { input_tokens: 10_000, output_tokens: 6_000 }));
+  });
+
+  it("the budget: one env value, 2 USD when missing or not a number; shown as \"0,03 z 2 USD\"", () => {
+    expect(parseBudget(undefined)).toBe(2);
+    expect(parseBudget("")).toBe(2);
+    expect(parseBudget("5")).toBe(5);
+    expect(parseBudget(" 1,5 ")).toBe(1.5);
+    expect(parseBudget("0")).toBe(0);
+    expect(parseBudget("abc")).toBe(2);
+    expect(parseBudget("-1")).toBe(2);
+    expect(budgetLabel(0.0318, 2)).toBe("0,03 z 2 USD");
+    expect(budgetLabel(1.9, 2.5)).toBe("1,90 z 2,5 USD");
+    // One more run at the grader's price: ~13k tokens in, the full output allowance.
+    expect(worstCaseCostUsd(40_000)).toBeCloseTo((40_000 / 3) * 2e-6 + 16_000 * 10e-6, 6);
   });
 
   it("a new run: 20 answers needed; then 20 new ones and a day; nothing while one runs or right after a failure", () => {

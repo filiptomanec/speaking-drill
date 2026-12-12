@@ -1,7 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { MODELS } from "@/lib/config";
 import {
@@ -108,8 +108,14 @@ export async function monthSpendUsd(now = new Date()) {
   const [row] = await db
     .select({ s: sql<string | number | null>`coalesce(sum(${f.cost_usd}), 0)` })
     .from(f)
-    .where(gte(f.created_at, pragueMidnight(p.year, p.month, 1)));
+    .where(and(gte(f.created_at, pragueMidnight(p.year, p.month, 1)), lt(f.created_at, nextMonth(now))));
   return Number(row?.s ?? 0);
+}
+
+/** Midnight (Prague) of the 1st of the month after `now`. */
+function nextMonth(now: Date) {
+  const p = pragueParts(now);
+  return p.month === 12 ? pragueMidnight(p.year + 1, 1, 1) : pragueMidnight(p.year, p.month + 1, 1);
 }
 
 // --- the model -----------------------------------------------------------------------------
@@ -200,7 +206,7 @@ export async function runFocusInsight(inputMode: InputMode, now = new Date()): P
     if (!ai) return "no_ai";
     const lists = focusLists(await loadPracticeCandidates());
     const input = buildFocusInput(w, lists);
-    if ((await monthSpendUsd(now)) + worstCaseCostUsd(FOCUS_SYSTEM_PROMPT.length + input.text.length) > FOCUS_MONTHLY_BUDGET_USD) return "budget";
+    if ((await focusBudget(now, FOCUS_SYSTEM_PROMPT.length + input.text.length)).exhausted) return "budget";
 
     const [mine] = await db
       .insert(f)
@@ -271,6 +277,9 @@ export type FocusView =
       phrases: ReturnType<typeof phraseUsage> & { practiceIds: string[] };
       situations: (ReturnType<typeof weakSituations>[number] & { practiceIds: string[] })[];
       summary: { state: "ready"; text: string; at: Date } | { state: "writing" } | { state: "none"; reason: "budget" | "no_ai" | "failed" | "later" };
+      /** This month's AI spend (null without the AI part). */
+      budget: FocusBudget | null;
+      lastAiAt: Date | null;
     };
 
 /**
@@ -297,11 +306,13 @@ export async function loadFocusView(inputMode: InputMode, now = new Date()): Pro
   const phrases = phraseUsage(w);
   const pending = rows.some((r) => r.status === "pending" && now.getTime() - r.created_at.getTime() < FOCUS_PENDING_STALE_MS);
   const lastFailed = rows[0]?.status === "failed";
+  const ai = !!getFocusAi();
+  const budget = ai ? await focusBudget(now) : null;
   let summary: Extract<FocusView, { state: "ready" }>["summary"];
-  if (pending || (refresh && getFocusAi() && !(await overBudget(now)))) summary = { state: "writing" };
+  if (pending || (refresh && ai && !budget!.exhausted)) summary = { state: "writing" };
   else if (stored?.summary) summary = { state: "ready", text: stored.summary, at: done!.finished_at ?? done!.created_at };
-  else if (!getFocusAi()) summary = { state: "none", reason: "no_ai" };
-  else if (await overBudget(now)) summary = { state: "none", reason: "budget" };
+  else if (!ai) summary = { state: "none", reason: "no_ai" };
+  else if (budget!.exhausted) summary = { state: "none", reason: "budget" };
   else summary = { state: "none", reason: lastFailed ? "failed" : "later" };
 
   return {
@@ -314,11 +325,21 @@ export async function loadFocusView(inputMode: InputMode, now = new Date()): Pro
       phrases: { ...phrases, practiceIds: pick({ itemIds: phraseUsage(w, 20).unused.map((p) => p.itemId) }) },
       situations: weakSituations(w).map((s) => ({ ...s, practiceIds: pick({ situation: s.situation }) })),
       summary,
+      budget,
+      lastAiAt: done ? (done.finished_at ?? done.created_at) : null,
     },
-    refresh: refresh && !!getFocusAi(),
+    refresh: refresh && ai && !budget!.exhausted,
   };
 }
 
-async function overBudget(now: Date) {
-  return (await monthSpendUsd(now)) + worstCaseCostUsd(30_000) > FOCUS_MONTHLY_BUDGET_USD;
+export type FocusBudget = { spentUsd: number; limitUsd: number; exhausted: boolean; resetsAt: Date };
+
+/**
+ * This month's spend against the budget. Exhausted when one more run could go over it
+ * (a typical input of ~13k tokens plus the full output allowance at the grader's price).
+ */
+export async function focusBudget(now = new Date(), promptChars = 40_000): Promise<FocusBudget> {
+  const spentUsd = await monthSpendUsd(now);
+  const resetsAt = nextMonth(now);
+  return { spentUsd, limitUsd: FOCUS_MONTHLY_BUDGET_USD, exhausted: spentUsd + worstCaseCostUsd(promptChars) > FOCUS_MONTHLY_BUDGET_USD, resetsAt };
 }

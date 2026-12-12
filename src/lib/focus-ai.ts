@@ -2,11 +2,21 @@
 // turned into cards (examples always from stored grades), the cost of a run and when to run.
 import { z } from "zod";
 import { type FocusAttempt, type FocusExample, type FocusTopic, type FocusWindow, norm, phraseUsage, weakSituations } from "./focus";
+import { MODELS } from "./config";
 import { situationName } from "./situations";
 
 export const FOCUS_PROMPT_VERSION = "focus-v1";
-/** Calendar-month budget for these calls (Europe/Prague month), from real token usage. */
-export const FOCUS_MONTHLY_BUDGET_USD = Number(process.env.FOCUS_MONTHLY_BUDGET_USD ?? 2);
+/** Default budget when FOCUS_MONTHLY_BUDGET_USD is not set (or not a number). */
+export const FOCUS_DEFAULT_BUDGET_USD = 2;
+export function parseBudget(raw: string | undefined) {
+  const n = Number(raw?.trim().replace(",", "."));
+  return raw?.trim() && Number.isFinite(n) && n >= 0 ? n : FOCUS_DEFAULT_BUDGET_USD;
+}
+/**
+ * Calendar-month budget for these calls (Europe/Prague month), from real token usage. The one
+ * place it is set: env FOCUS_MONTHLY_BUDGET_USD (e.g. "5"); 0 turns the AI part off.
+ */
+export const FOCUS_MONTHLY_BUDGET_USD = parseBudget(process.env.FOCUS_MONTHLY_BUDGET_USD);
 export const FOCUS_MAX_OUTPUT_TOKENS = 16000; // adaptive thinking counts against it
 /** A new run needs this many new graded answers since the last one … */
 export const FOCUS_REFRESH_ANSWERS = 20;
@@ -44,9 +54,16 @@ export function costUsd(model: string, u: TokenUsage) {
   return (input * inp + u.output_tokens * out) / 1_000_000;
 }
 
-/** The most one run can cost: its input (≈ 3 characters a token) and the full output budget, at the dearest price. */
-export function worstCaseCostUsd(promptChars: number) {
-  return ((promptChars / 3) * DEAREST[0] + FOCUS_MAX_OUTPUT_TOKENS * DEAREST[1]) / 1_000_000;
+/** The most one run can cost: its input (≈ 3 characters a token) and the full output budget. */
+export function worstCaseCostUsd(promptChars: number, model: string = MODELS.grader) {
+  const [inp, out] = priceOf(model);
+  return ((promptChars / 3) * inp + FOCUS_MAX_OUTPUT_TOKENS * out) / 1_000_000;
+}
+
+/** "0,03 z 2 USD" */
+export function budgetLabel(spent: number, limit: number) {
+  const fmt = (n: number, min: number) => n.toLocaleString("cs-CZ", { minimumFractionDigits: min, maximumFractionDigits: 2 });
+  return `${fmt(spent, 2)} z ${fmt(limit, 0)} USD`;
 }
 
 export const FocusAiSchema = z.object({

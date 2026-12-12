@@ -115,6 +115,8 @@ describe("Na co se zaměřit", () => {
     const [row] = await db.select().from(schema.focusInsights);
     expect(row).toMatchObject({ status: "done", input_mode: "voice", answer_count: 30, total_answers: 30, input_tokens: 12_000, output_tokens: 3_000 });
     expect(row.cost_usd).toBeCloseTo(0.054, 6); // 12k × $2 + 3k × $10 per million
+    const after = await loadFocusView("voice", NOW);
+    expect(after.view.state === "ready" && after.view.budget).toMatchObject({ spentUsd: 0.054, exhausted: false });
 
     const second = await loadFocusView("voice", NOW);
     expect(second.refresh).toBe(false);
@@ -155,6 +157,8 @@ describe("Na co se zaměřit", () => {
     expect(view.fromAi).toBe(false);
     expect(view.cards.length).toBeGreaterThan(0);
     expect(view.summary).toEqual({ state: "none", reason: "budget" });
+    expect(view.budget).toEqual({ spentUsd: FOCUS_MONTHLY_BUDGET_USD - 0.01, limitUsd: FOCUS_MONTHLY_BUDGET_USD, exhausted: true, resetsAt: new Date("2026-12-31T23:00:00Z") });
+    expect((await loadFocusView("voice", NOW)).refresh).toBe(false); // no run is even scheduled
   });
 
   it("spend from last month does not count", async () => {
@@ -169,6 +173,9 @@ describe("Na co se zaměřit", () => {
       cost_usd: 1.99,
     });
     expect(await monthSpendUsd(NOW)).toBe(0);
+    // Nor a later month's (only matters for the fixed "now" of local tests).
+    expect(await monthSpendUsd(new Date("2026-10-12T20:00:00Z"))).toBe(0);
+    expect(await monthSpendUsd(new Date("2026-11-12T20:00:00Z"))).toBeCloseTo(1.99, 6);
   });
 
   it("a failed call is recorded with what it cost, no retry for an hour, and the page keeps the counted points", async () => {
