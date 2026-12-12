@@ -28,6 +28,7 @@ const PATHS = {
     </>
   ),
   chev: <path d="M9 6l6 6-6 6" />,
+  back: <path d="M15 6l-6 6 6 6" />,
   next: <path d="M5 12h14M13 6l6 6-6 6" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
@@ -221,16 +222,58 @@ const CURRENT_STYLE: Record<Outcome | "none", string> = {
   excluded: "bg-line-strong",
 };
 
-/** One 3 px segment per sentence; the current one is drawn from the left on arrival and on the verdict. */
-export function Progress({ done, current, index, total }: { done: (Outcome | null)[]; current: Outcome | null; index: number; total: number }) {
+/**
+ * One 3 px segment per sentence; the current one is drawn from the left on arrival and on the
+ * verdict. Finished sentences can be opened (`onPick`): each gets a 44 px tall invisible button
+ * over its segment. The one being looked at (`viewing`) is drawn taller.
+ */
+export function Progress({
+  done,
+  current,
+  index,
+  total,
+  pickable = [],
+  onPick,
+  viewing,
+}: {
+  done: (Outcome | null)[];
+  current: Outcome | null;
+  index: number;
+  total: number;
+  pickable?: number[];
+  onPick?: (i: number) => void;
+  viewing?: number | null;
+}) {
   return (
-    <div role="img" aria-label={`Věta ${index + 1} z ${total}`} className="flex min-w-0 flex-1 items-center gap-[3px]">
-      {Array.from({ length: total }, (_, i) =>
-        i === index ? (
-          <i key={`cur-${index}-${current ?? "none"}`} data-seg={current ? `current-${current}` : "current"} className={`anim-grow h-[3px] flex-1 ${CURRENT_STYLE[current ?? "none"]}`} />
-        ) : (
-          <i key={i} data-seg={i < index ? (done[i] ?? "todo") : "todo"} className={`h-[3px] flex-1 ${SEGMENT_STYLE[i < index ? (done[i] ?? "todo") : "todo"]}`} />
-        ),
+    <div className="relative flex min-w-0 flex-1 items-center">
+      <div role="img" aria-label={`Věta ${index + 1} z ${total}`} className="flex flex-1 items-center gap-[3px]">
+        {Array.from({ length: total }, (_, i) =>
+          i === index ? (
+            <i
+              key={`cur-${index}-${current ?? "none"}`}
+              data-seg={current ? `current-${current}` : "current"}
+              className={`anim-grow h-[3px] flex-1 ${CURRENT_STYLE[current ?? "none"]}`}
+            />
+          ) : (
+            <i
+              key={i}
+              data-seg={i < index ? (done[i] ?? "todo") : "todo"}
+              data-viewing={i === viewing || undefined}
+              className={`flex-1 transition-[height] ${i === viewing ? "h-[7px]" : "h-[3px]"} ${SEGMENT_STYLE[i < index ? (done[i] ?? "todo") : "todo"]}`}
+            />
+          ),
+        )}
+      </div>
+      {onPick && pickable.length > 0 && (
+        <div className="absolute inset-x-0 top-1/2 flex h-11 -translate-y-1/2 gap-[3px]">
+          {Array.from({ length: total }, (_, i) =>
+            pickable.includes(i) && i !== viewing ? (
+              <button key={i} type="button" aria-label={`Prohlédnout větu ${i + 1}`} onClick={() => onPick(i)} className="flex-1" />
+            ) : (
+              <span key={i} aria-hidden="true" className="flex-1" />
+            ),
+          )}
+        </div>
       )}
     </div>
   );
@@ -243,7 +286,12 @@ export function RollingNumber({ value }: { value: string }) {
   return (
     <span aria-label={value} role="img" className="inline-block">
       {value.split("").map((ch, i) => {
-        if (!/\d/.test(ch)) return <span key={i} aria-hidden="true">{ch}</span>;
+        if (!/\d/.test(ch))
+          return (
+            <span key={i} aria-hidden="true">
+              {ch}
+            </span>
+          );
         const d = Number(ch);
         return (
           <span key={i} className="odo" aria-hidden="true">
@@ -276,7 +324,10 @@ export function Delta({
   if (change == null || !Number.isFinite(change) || text(Math.abs(change), change > 0) === text(0, change > 0)) return null;
   const better = lowerIsBetter ? change < 0 : change > 0;
   return (
-    <span data-delta={better ? "better" : "worse"} className={`inline-flex items-center gap-0.5 font-sans text-[13px] font-semibold ${better ? "text-ok" : "text-muted"}`}>
+    <span
+      data-delta={better ? "better" : "worse"}
+      className={`inline-flex items-center gap-0.5 font-sans text-[13px] font-semibold ${better ? "text-ok" : "text-muted"}`}
+    >
       <Icon name={change > 0 ? "up" : "down"} className="h-4 w-4" />
       {text(Math.abs(change), change > 0)}
     </span>

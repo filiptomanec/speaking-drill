@@ -177,7 +177,12 @@ describe("sound and automation settings", () => {
     expect([sounds, read, record].map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, true]);
     await user.click(record);
     await user.click(sounds);
-    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({ sounds: false, autoPlayTarget: true, autoRecordRepeat: false, targetVersion: null });
+    expect(JSON.parse(localStorage.getItem("drill-settings-v1")!)).toEqual({
+      sounds: false,
+      autoPlayTarget: true,
+      autoRecordRepeat: false,
+      targetVersion: null,
+    });
   });
 
   it("the start tap unlocks Web Audio (iOS plays nothing that a tap did not start)", async () => {
@@ -188,5 +193,67 @@ describe("sound and automation settings", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /Začít/ }));
     expect(audio.instances[0]?.resume).toHaveBeenCalled();
     expect(audio.instances[0]?.silentSamples).toBe(1);
+  });
+});
+
+describe("looking back at earlier sentences", () => {
+  function session() {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], shouldAdvanceTime: true });
+    localStorage.setItem("drill-prefs-v1", JSON.stringify({ minutes: 5, mode: "translation", inputMode: "text" }));
+    let n = 0;
+    return mockFetch({
+      "/api/sessions": () => ({
+        sessionId: "s1",
+        items: [item(), item({ id: "item-2", prompt: "Druhá věta.", context: "Standup." }), item({ id: "item-3", prompt: "Třetí věta." })],
+        dueCount: 0,
+      }),
+      "/api/attempts": () => result({ attemptId: `att-${++n}` }),
+    });
+  }
+
+  it("goes back two sentences and forward, sends nothing, keeps the clock and the current sentence as they were", async () => {
+    const { calls } = session();
+    render(<Trainer />);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(await screen.findByRole("button", { name: "Začít · 5 min" }));
+    // The first sentence has nothing before it.
+    expect(screen.getByRole("button", { name: "Předchozí věta" })).toBeDisabled();
+
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it by Friday.{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Další věta" }));
+    await user.type(await screen.findByLabelText("Tvoje odpověď anglicky"), "We will not make it on Friday.{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Další věta" }));
+    expect(await screen.findByText("„Třetí věta.“")).toBeInTheDocument();
+    // Half an answer to the current sentence.
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We half");
+    const sent = calls.length;
+    const clock = screen.getByLabelText(/^Zbývá/).getAttribute("aria-label");
+
+    await user.click(screen.getByRole("button", { name: "Předchozí věta" }));
+    expect(await screen.findByText("Věta 2 z 3 · prohlížíš")).toBeInTheDocument();
+    expect(screen.getByText(/^Druhá věta\.$/)).toBeInTheDocument();
+    expect(screen.getByText("Standup.")).toBeInTheDocument();
+    expect(screen.getByText("Splněno")).toBeInTheDocument();
+    expect(screen.getByTestId("target-sentence")).toHaveTextContent("We won't make it by Friday.");
+    // The clock stands while he looks.
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(screen.getAllByLabelText(clock!).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Předchozí věta" }));
+    expect(await screen.findByText("Věta 1 z 3 · prohlížíš")).toBeInTheDocument();
+    expect(screen.getByText(/^Nestihneme to do pátku\.$/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Předchozí věta" }).at(-1)).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Následující" }));
+    expect(await screen.findByText("Věta 2 z 3 · prohlížíš")).toBeInTheDocument();
+    // A finished segment of the progress opens its sentence too.
+    await user.click(screen.getByRole("button", { name: "Prohlédnout větu 1" }));
+    expect(await screen.findByText("Věta 1 z 3 · prohlížíš")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Zpět na větu 3" }));
+    expect(screen.queryByText(/prohlížíš/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Tvoje odpověď anglicky")).toHaveValue("We half");
+    expect(calls.length).toBe(sent);
+    expect(screen.getByLabelText(clock!)).toBeInTheDocument();
   });
 });

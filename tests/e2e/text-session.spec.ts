@@ -55,7 +55,8 @@ test("a correct, natural answer skips the repeat and moves on by itself", async 
   await expect(page.getByTestId("countdown-ring")).toBeVisible();
   // Earlier tests can leave a session with a single sentence: then it moves on to the summary.
   const next = items.length > 1 ? page.getByRole("img", { name: /^Věta 2 z \d+$/ }) : page.getByRole("button", { name: "Hotovo" });
-  await expect(next).toBeVisible({ timeout: 5_000 });
+  // It waits about as long as the sentence takes to read (at least 2.5 s).
+  await expect(next).toBeVisible({ timeout: 15_000 });
 });
 
 test("Space and Enter are the main action on the result screen", async ({ page }) => {

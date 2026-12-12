@@ -51,7 +51,7 @@ test("the repeat ends by itself after a pause (fake mic: one sentence, then sile
   expect(((await checked.json()) as { passed: boolean }).passed).toBe(true);
   // Earlier tests can leave a session with a single sentence: then it moves on to the summary.
   const after = items.length > 1 ? page.getByRole("img", { name: /^Věta 2 z \d+$/ }) : page.getByRole("heading", { name: /správně a včas/ });
-  await expect(after).toBeVisible({ timeout: 5_000 });
+  await expect(after).toBeVisible({ timeout: 15_000 }); // after the reading time of the sentence
 });
 
 test("a quick-answer question is read aloud, then recording starts", async ({ page }) => {

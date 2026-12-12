@@ -6,11 +6,11 @@ import type { Outcome } from "@/components/ink";
 import { Segmented } from "@/components/segmented";
 import { type InputMode, type Mode, SESSION_MINUTES } from "@/lib/config";
 import type { Item } from "@/lib/types";
-import { Drill } from "./drill";
+import { Drill, type ReviewRecord, ReviewView } from "./drill";
 import { Summary, type SessionSummary } from "./summary";
 import { updateSettings, useSettings } from "./settings";
 import { unlockAudio } from "./sounds";
-import { unlockTts } from "./tts";
+import { stopSpeaking, unlockTts } from "./tts";
 import { useRecorder } from "./use-recorder";
 
 type Minutes = (typeof SESSION_MINUTES)[number];
@@ -30,6 +30,10 @@ type Running = {
   minutes: number;
   /** Result of each sentence so far, for the progress segments. */
   results: (Outcome | null)[];
+  /** What each answered sentence showed, for looking back at it (index → record). */
+  records: Record<number, ReviewRecord>;
+  /** Set while he looks back: the session clock stands still. */
+  pausedAt: number | null;
 };
 
 type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode };
@@ -74,6 +78,8 @@ export function Trainer({
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(0); // set when a session starts
+  /** The earlier sentence being looked at (null: the current one is on screen). */
+  const [review, setReview] = useState<number | null>(null);
 
   // localStorage is only available after hydration.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -136,6 +142,8 @@ export function Trainer({
         inputMode,
         minutes: prefs.minutes,
         results: [],
+        records: {},
+        pausedAt: null,
       });
     } catch (e) {
       recorder.release();
@@ -174,6 +182,23 @@ export function Trainer({
     setRunning({ ...running, index: running.index + 1 });
   }, [finish, running]);
 
+  const onRecord = useCallback((rec: ReviewRecord) => {
+    setRunning((r) => (r ? { ...r, records: { ...r.records, [r.index]: rec } } : r));
+  }, []);
+
+  const openReview = useCallback((i: number) => {
+    setRunning((r) => (r && r.pausedAt === null ? { ...r, pausedAt: Date.now() } : r));
+    setReview(i);
+  }, []);
+
+  const closeReview = useCallback(() => {
+    stopSpeaking();
+    // The clock goes on from where it stood.
+    setRunning((r) => (r && r.pausedAt !== null ? { ...r, endsAt: r.endsAt + (Date.now() - r.pausedAt), pausedAt: null } : r));
+    setNow(Date.now());
+    setReview(null);
+  }, []);
+
   const onOutcome = useCallback((o: Outcome | null) => {
     setRunning((r) => {
       if (!r || r.results[r.index] === o) return r;
@@ -204,28 +229,61 @@ export function Trainer({
 
   if (running) {
     const item = running.items[running.index];
-    const left = running.endsAt - now;
+    const left = running.endsAt - (running.pausedAt ?? now);
+    const total = Math.max(running.index + 1, estimateTotal(running));
+    const reviewable = Object.keys(running.records)
+      .map(Number)
+      .filter((i) => i < running.index)
+      .sort((a, b) => a - b);
+    const viewing = review !== null && running.records[review] ? review : null;
     return (
       <Overlay>
         {finishing ? (
           <div className="flex min-h-dvh items-center justify-center font-serif text-xl text-muted">Počítám shrnutí…</div>
         ) : (
-          <Drill
-            key={`${item.id}-${running.index}`}
-            item={item}
-            index={running.index}
-            total={Math.max(running.index + 1, estimateTotal(running))}
-            sessionId={running.sessionId}
-            inputMode={running.inputMode}
-            recorder={recorder}
-            timeLeft={formatLeft(left)}
-            timeUp={left <= 0 || running.index + 1 >= running.items.length}
-            results={running.results}
-            nextItem={running.items[running.index + 1]}
-            onOutcome={onOutcome}
-            onNext={next}
-            onEnd={finish}
-          />
+          <>
+            <Drill
+              key={`${item.id}-${running.index}`}
+              item={item}
+              index={running.index}
+              total={total}
+              sessionId={running.sessionId}
+              inputMode={running.inputMode}
+              recorder={recorder}
+              timeLeft={formatLeft(left)}
+              timeUp={left <= 0 || running.index + 1 >= running.items.length}
+              results={running.results}
+              nextItem={running.items[running.index + 1]}
+              onOutcome={onOutcome}
+              onNext={next}
+              onEnd={finish}
+              reviewing={viewing !== null}
+              reviewable={reviewable}
+              onReview={openReview}
+              onRecord={onRecord}
+            />
+            {viewing !== null && (
+              <ReviewView
+                key={viewing}
+                item={running.items[viewing]}
+                record={running.records[viewing]}
+                viewing={viewing}
+                index={running.index}
+                total={total}
+                results={running.results}
+                inputMode={running.inputMode}
+                timeLeft={formatLeft(left)}
+                reviewable={reviewable}
+                onPick={openReview}
+                onReturn={closeReview}
+                onEnd={() => {
+                  stopSpeaking();
+                  setReview(null);
+                  finish();
+                }}
+              />
+            )}
+          </>
         )}
       </Overlay>
     );
@@ -323,12 +381,7 @@ function SoundSettings() {
   ];
   return (
     <div className="mt-2 text-sm">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex min-h-11 items-center gap-2 text-muted"
-      >
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 items-center gap-2 text-muted">
         <span aria-hidden="true" className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}>
           ›
         </span>

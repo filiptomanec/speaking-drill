@@ -1,7 +1,7 @@
 import { act, cleanup as cleanupView, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLEAN_ADVANCE_MS, Drill, REPEAT_ADVANCE_MS } from "@/components/trainer/drill";
+import { advanceMs, Drill, MIN_ADVANCE_MS } from "@/components/trainer/drill";
 import { updateSettings } from "@/components/trainer/settings";
 import { cueMs } from "@/components/trainer/sounds";
 import { MAX_RECORDING_MS } from "@/lib/config";
@@ -153,7 +153,14 @@ describe("the result screen", () => {
     // What he answered to stays on screen.
     expect(screen.getByText(item().prompt)).toBeInTheDocument();
     // No second "corrected" block, no other variants up front.
-    for (const gone of ["Tvoje věta opravená", "Jednodušeji", "Idiomatičtěji", "Friday's off the table, sorry.", "We won't make it by Friday.", "vysvětlení won't"]) {
+    for (const gone of [
+      "Tvoje věta opravená",
+      "Jednodušeji",
+      "Idiomatičtěji",
+      "Friday's off the table, sorry.",
+      "We won't make it by Friday.",
+      "vysvětlení won't",
+    ]) {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(screen.queryByText(/první úhoz/)).not.toBeInTheDocument();
@@ -191,11 +198,11 @@ describe("the result screen", () => {
     expect(await screen.findByText("Sedí")).toBeInTheDocument();
     expect(zone()).toMatchObject({ shape: "done", form: "next" });
     expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "ok");
-    // The ring counts down the automatic move: as long as REPEAT_ADVANCE_MS.
-    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${REPEAT_ADVANCE_MS}ms`);
+    // The ring counts down the automatic move: long enough to read the sentence.
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${advanceMs(TARGET)}ms`);
     expect(next).toBeEnabled();
     expect(props.onNext).not.toHaveBeenCalled();
-    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
+    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: advanceMs(TARGET) + 1500 });
   });
 
   it("after two failed repeats you may continue; Enter on the empty field moves on", async () => {
@@ -232,8 +239,8 @@ describe("the result screen", () => {
     expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument();
     expect(zone()).toMatchObject({ shape: "done", word: "Sedí", form: "next", label: "Další věta" });
     await act(async () => vi.advanceTimersByTime(200));
-    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${CLEAN_ADVANCE_MS}ms`);
-    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS - 100));
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${advanceMs("We won't make it by Friday.")}ms`);
+    await act(async () => vi.advanceTimersByTime(advanceMs("We won't make it by Friday.") - 100));
     expect(props.onNext).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(200));
     expect(props.onNext).toHaveBeenCalledTimes(1);
@@ -280,7 +287,10 @@ describe("the result screen", () => {
     });
 
     it("the sentence changes in place, and the repeat is checked against the one shown", async () => {
-      const { calls } = mockFetch({ "/api/attempts": () => result({ grade: withErrors, passed: false }), "/api/attempts/att-1/repeat": () => ({ passed: true }) });
+      const { calls } = mockFetch({
+        "/api/attempts": () => result({ grade: withErrors, passed: false }),
+        "/api/attempts/att-1/repeat": () => ({ passed: true }),
+      });
       renderDrill({ item: withSimple });
       await typeAnswer();
       await screen.findByText("Nesplněno");
@@ -313,7 +323,7 @@ describe("the result screen", () => {
       expect(shown()).toBe("We won't make it by Friday.");
       expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "ok");
       expect(ring()).toBeNull();
-      await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS + 500));
+      await act(async () => vi.advanceTimersByTime(10_000));
       expect(props.onNext).not.toHaveBeenCalled();
     });
 
@@ -339,11 +349,68 @@ describe("the result screen", () => {
     const props = renderDrill();
     await typeAnswer("We won't make it by Friday.");
     await act(async () => vi.advanceTimersByTime(200));
-    for (let s = 0; s < 3; s++) {
+    for (let s = 0; s < 7; s++) {
       props.rerender({ recorder: { ...props.recorder }, timeLeft: `4:5${s}`, onNext: props.onNext });
       await act(async () => vi.advanceTimersByTime(1000));
     }
     expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("the automatic move waits as long as the shown sentence takes to read, never under 2.5 s", () => {
+    expect(advanceMs("OK.")).toBe(MIN_ADVANCE_MS);
+    expect(MIN_ADVANCE_MS).toBeGreaterThanOrEqual(2500);
+    const long = "I think we should move the release to next week because the tests are still failing.";
+    expect(advanceMs(long)).toBeGreaterThan(5000);
+    // The longer of his sentence and the target counts.
+    expect(advanceMs("OK.", long)).toBe(advanceMs(long));
+  });
+
+  it("after a pass with a target to read, the ring lasts the reading time and a tap anywhere stops it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const long = "We will not be able to finish the whole migration by Friday afternoon.";
+    mockFetch({ "/api/attempts": () => result({ grade: grade({ target_sentence: long }) }) });
+    const props = renderDrill({ item: item({ reference_answers: [long] }) });
+    await typeAnswer("We not finish migration Friday.");
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${advanceMs(long)}ms`);
+    expect(advanceMs(long)).toBeGreaterThan(MIN_ADVANCE_MS);
+    await act(async () => vi.advanceTimersByTime(MIN_ADVANCE_MS));
+    expect(props.onNext).not.toHaveBeenCalled(); // the old 1–2.5 s would have gone by now
+    fireEvent.pointerDown(screen.getByTestId("target-sentence"));
+    expect(ring()).toBeNull();
+    await act(async () => vi.advanceTimersByTime(20_000));
+    expect(props.onNext).not.toHaveBeenCalled();
+  });
+
+  describe("looking back", () => {
+    it("back on a result: the automatic move stops and the drill rests behind the review", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { calls } = mockFetch({ "/api/attempts": () => result() });
+      const onReview = vi.fn();
+      const props = renderDrill({ index: 2, results: ["ok", "fail"], reviewable: [0, 1], onReview });
+      await typeAnswer("We won't make it by Friday.");
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(ring()).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Předchozí věta" }));
+      expect(onReview).toHaveBeenCalledWith(1);
+      expect(ring()).toBeNull();
+      props.rerender({ reviewing: true });
+      // Keys rest while the review is on top.
+      fireEvent.keyDown(document.body, { code: "Space", key: " " });
+      await act(async () => vi.advanceTimersByTime(20_000));
+      expect(props.onNext).not.toHaveBeenCalled();
+      props.rerender({ reviewing: false });
+      expect(screen.getByText("Splněno")).toBeInTheDocument();
+      expect(calls.map((c) => c.url)).toEqual(["/api/attempts"]);
+    });
+
+    it("a finished segment opens its sentence; the first sentence has no back", async () => {
+      mockFetch({});
+      const onReview = vi.fn();
+      renderDrill({ index: 0, reviewable: [], onReview });
+      expect(screen.getByRole("button", { name: "Předchozí věta" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: /Prohlédnout větu/ })).not.toBeInTheDocument();
+    });
   });
 
   it("any interaction stops the automatic move; Space still moves on", async () => {
@@ -355,7 +422,7 @@ describe("the result screen", () => {
     expect(ring()).not.toBeNull();
     fireEvent.pointerDown(document.body);
     expect(ring()).toBeNull();
-    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
+    await act(async () => vi.advanceTimersByTime(10_000));
     expect(props.onNext).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { code: "Space", key: " " });
     expect(props.onNext).toHaveBeenCalledTimes(1);
@@ -369,7 +436,7 @@ describe("the result screen", () => {
     await act(async () => vi.advanceTimersByTime(200));
     openDetails();
     expect(ring()).toBeNull();
-    await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
+    await act(async () => vi.advanceTimersByTime(10_000));
     expect(props.onNext).not.toHaveBeenCalled();
   });
 
@@ -427,7 +494,11 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
   it("a second opinion that passes lifts the mandatory repeat", async () => {
     mockFetch({
       "/api/attempts": () => result({ grade: grade({ ...withErrors, meaning: "partial" }), passed: false, onTime: false }),
-      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning: "minor_shift", meaning_note_cs: "Druhý názor: v pořádku." }), passed: true, onTime: true }),
+      "/api/attempts/att-1/dispute": () => ({
+        grade: grade({ meaning: "minor_shift", meaning_note_cs: "Druhý názor: v pořádku." }),
+        passed: true,
+        onTime: true,
+      }),
     });
     renderDrill();
     const user = userEvent.setup();
@@ -548,9 +619,9 @@ describe("voice", () => {
     act(() => recorder.speechEnd("speech_end"));
     expect(await screen.findByText("Sedí")).toBeInTheDocument();
     expect(zone()).toMatchObject({ shape: "done", form: "next" });
-    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${REPEAT_ADVANCE_MS}ms`);
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${advanceMs(TARGET)}ms`);
     expect(calls.find((c) => c.url.endsWith("/repeat"))?.body).toEqual({ text: TARGET, target: TARGET });
-    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
+    await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: advanceMs(TARGET) + 1500 });
 
     // Beep, click, verdict (passed), beep, click, repeat confirmation – in that order.
     const freqs = audio.tones.map((t) => Math.round(t.freq));
@@ -821,6 +892,52 @@ describe("voice", () => {
     await screen.findByText("Vyřazeno");
     fireEvent.keyDown(document.body, { code: "Space", key: " " });
     expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("back while recording asks first; Nahrávat dál keeps the recording", async () => {
+    const { calls } = mockFetch({});
+    const recorder = fakeRecorder();
+    const onReview = vi.fn();
+    renderDrill({ inputMode: "voice", recorder, index: 1, results: ["ok"], reviewable: [0], onReview });
+    await screen.findByRole("button", { name: "Ukončit nahrávání" });
+    fireEvent.click(screen.getByRole("button", { name: "Předchozí věta" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Nahrávání se zahodí.");
+    // Space does not end the recording behind the question.
+    fireEvent.keyDown(window, { code: "Space" });
+    fireEvent.click(screen.getByRole("button", { name: "Nahrávat dál" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onReview).not.toHaveBeenCalled();
+    expect(recorder.cancel).not.toHaveBeenCalled();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Ukončit nahrávání" })).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("Zahodit a vrátit se throws the recording away unsent; back from the review the question starts again, its speed not counted", async () => {
+    const { calls } = mockFetch({
+      "/api/transcribe": () => ({ text: "we wont make it", words: [word("we", 0.5)] }),
+      "/api/attempts": () => result(),
+    });
+    const recorder = fakeRecorder();
+    const onReview = vi.fn();
+    const props = renderDrill({ inputMode: "voice", recorder, index: 1, results: ["ok"], reviewable: [0], onReview });
+    await screen.findByRole("button", { name: "Ukončit nahrávání" });
+    fireEvent.click(screen.getByRole("button", { name: "Prohlédnout větu 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zahodit a vrátit se" }));
+    expect(onReview).toHaveBeenCalledWith(0);
+    expect(recorder.cancel).toHaveBeenCalled();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    props.rerender({ reviewing: true });
+    await act(async () => {});
+    expect(calls).toHaveLength(0);
+    expect(recorder.start).toHaveBeenCalledTimes(1);
+
+    props.rerender({ reviewing: false });
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await screen.findByText("Splněno");
+    expect(calls.map((c) => c.url)).toEqual(["/api/transcribe", "/api/attempts"]);
+    expect((calls[1].body as { retried: boolean }).retried).toBe(true);
   });
 
   it("Space finishes the recording", async () => {

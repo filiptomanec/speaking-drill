@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, MAX_RESPONSE_CHARS, type InputMode } from "@/lib/config";
 import { needsRepeat, sameWords, targetSentence } from "@/lib/grading/target";
 import { situationName } from "@/lib/situations";
@@ -27,10 +27,17 @@ import type { useRecorder } from "./use-recorder";
 
 type Recorder = ReturnType<typeof useRecorder>;
 
-/** After a correct and natural answer the next item comes on its own after this long. */
-export const CLEAN_ADVANCE_MS = 2500;
-/** After a repeat that matched. */
-export const REPEAT_ADVANCE_MS = 1000;
+/** The shortest wait before the next item comes on its own (after a pass or a matched repeat). */
+export const MIN_ADVANCE_MS = 2500;
+
+/**
+ * How long the result stays before the next item comes on its own: about the time to read what
+ * is on the screen (a learner reads English slower), never less than MIN_ADVANCE_MS.
+ */
+export function advanceMs(...texts: string[]) {
+  const words = Math.max(0, ...texts.map((t) => t.trim().split(/\s+/).filter(Boolean).length));
+  return Math.max(MIN_ADVANCE_MS, Math.round((1200 + words * 320) / 100) * 100);
+}
 /** Failed repeats before the drill offers to move on. */
 export const MAX_REPEAT_TRIES = 2;
 
@@ -47,7 +54,21 @@ type Phase =
       result: AttemptResult;
       autoStopped?: boolean;
     }
-  | { name: "error"; message: string; text?: string };
+  | { name: "error"; message: string; text?: string }
+  /** The learner went back to look at an earlier sentence: reading and recording were let go. */
+  | { name: "held" };
+
+/**
+ * For the back control: "idle" – it may go back at once; "recording" – a recording would be
+ * thrown away, so it asks first; "busy" – transcribing, grading or checking: locked for a moment.
+ */
+export type DrillStatus = "idle" | "recording" | "busy";
+
+/** What the review of an earlier sentence shows: its result as it was left. */
+export type ReviewRecord = { text: string; result: AttemptResult };
+
+/** False while the drill is hidden behind the review of an earlier sentence: its keys rest. */
+const ActiveContext = createContext(true);
 
 type RepeatState =
   | { name: "idle" }
@@ -109,10 +130,12 @@ function isPrimaryKey(e: KeyboardEvent) {
 }
 
 function usePrimaryKey(action: (() => void) | null) {
-  const ref = useRef(action);
+  const active = useContext(ActiveContext);
+  const current = active ? action : null;
+  const ref = useRef(current);
   // At commit, not later: a key pressed right after the screen changed must act on the new screen.
   useLayoutEffect(() => {
-    ref.current = action;
+    ref.current = current;
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -141,6 +164,13 @@ export function Drill(props: {
   onOutcome?: (o: Outcome | null) => void;
   onNext: () => void;
   onEnd: () => void;
+  /** An earlier sentence is on screen above this one: everything here rests. */
+  reviewing?: boolean;
+  /** Earlier sentences that can be looked at (their indices). */
+  reviewable?: number[];
+  onReview?: (index: number) => void;
+  /** This sentence's result, for looking back at it later. */
+  onRecord?: (rec: ReviewRecord) => void;
 }) {
   const { item, inputMode, recorder, sessionId } = props;
   // The server voice is still being made: the screen says so instead of going quiet.
@@ -166,11 +196,17 @@ export function Drill(props: {
   const recStartRef = useRef<number | null>(null);
   // True after "Zkusit znovu" / "Nahrát znovu": the prompt was already seen, so speed won't count.
   const retriedRef = useRef(false);
+  // Set while he looks at an earlier sentence (and on unmount): nothing may start recording.
+  const heldRef = useRef(false);
 
   // --- voice: play question / start recording -------------------------------
   const startRecording = useCallback(async () => {
     try {
       const startedAt = await startRecorder();
+      if (heldRef.current) {
+        cancelRecorder(); // he went back to an earlier sentence meanwhile
+        return;
+      }
       // The beep says "speak now". It starts when recording really starts; its length is
       // left out of latency and total time by moving both anchors past it.
       const beepMs = playCue("start");
@@ -184,7 +220,7 @@ export function Drill(props: {
         message: e instanceof Error ? e.message : "Mikrofon se nepodařilo spustit.",
       });
     }
-  }, [startRecorder]);
+  }, [startRecorder, cancelRecorder]);
 
   useEffect(() => {
     let cancelled = false;
@@ -200,7 +236,7 @@ export function Drill(props: {
         setVoiceLoading(true);
         await speak(item.prompt, undefined, { onStart: () => setVoiceLoading(false) });
         setVoiceLoading(false);
-        if (cancelled) return;
+        if (cancelled || heldRef.current) return;
       }
       preloadNext(); // after this question's own voice, so the two don't compete
       // Latency is measured from the end of the question audio (or from showing the prompt).
@@ -209,6 +245,7 @@ export function Drill(props: {
     })();
     return () => {
       cancelled = true;
+      heldRef.current = true;
       stopSpeaking();
       recorder.cancel();
     };
@@ -310,56 +347,161 @@ export function Drill(props: {
     onNext();
   }, [onNext, cancelRecorder]);
 
+  // --- looking back at earlier sentences ------------------------------------
+  const [feedbackStatus, setFeedbackStatus] = useState<DrillStatus>("idle");
+  const pauseFeedbackRef = useRef<(() => void) | null>(null);
+  const status: DrillStatus =
+    phase.name === "feedback"
+      ? feedbackStatus
+      : phase.name === "recording"
+        ? "recording"
+        : phase.name === "transcribing" || phase.name === "grading"
+          ? "busy"
+          : "idle";
+  /** The sentence he wants to look at while a recording runs: first he confirms it may go. */
+  const [confirmBack, setConfirmBack] = useState<number | null>(null);
+  const reviewable = props.reviewable ?? [];
+  const previous = reviewable.filter((i) => i < props.index).pop();
+
+  /** Stops what runs on its own; a recording or the question being read are let go. */
+  function hold() {
+    if (phase.name === "feedback") {
+      pauseFeedbackRef.current?.();
+      return;
+    }
+    // He has seen other results meanwhile: this answer's speed won't count.
+    retriedRef.current = true;
+    if (phase.name === "speaking" || phase.name === "recording") {
+      heldRef.current = true;
+      stopSpeaking();
+      cancelRecorder();
+      setVoiceLoading(false);
+      setPhase({ name: "held" });
+    }
+  }
+  function goBack(i: number) {
+    if (status === "busy") return;
+    if (status === "recording") return setConfirmBack(i);
+    hold();
+    props.onReview?.(i);
+  }
+  function discardAndGoBack() {
+    const i = confirmBack;
+    setConfirmBack(null);
+    if (i === null) return;
+    hold();
+    props.onReview?.(i);
+  }
+
+  // Back from looking: a question that was let go is read (and recorded) again.
+  const reviewing = !!props.reviewing;
+  useEffect(() => {
+    if (reviewing || phase.name !== "held") return;
+    heldRef.current = false;
+    recStartRef.current = null;
+    shownAtRef.current = performance.now();
+    void (async () => {
+      if (item.mode === "quick_answer" && ttsSupported()) {
+        setPhase({ name: "speaking" });
+        setVoiceLoading(true);
+        await speak(item.prompt, undefined, { onStart: () => setVoiceLoading(false) });
+        setVoiceLoading(false);
+        if (heldRef.current) return;
+      }
+      anchorRef.current = performance.now();
+      await startRecording();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewing]);
+
+  // The result of this sentence (after Nesouhlasím the second opinion) for looking back later.
+  const onRecordRef = useRef(props.onRecord);
+  useEffect(() => {
+    onRecordRef.current = props.onRecord;
+  });
+  useEffect(() => {
+    if (phase.name === "feedback") onRecordRef.current?.({ text: phase.text, result: phase.result });
+  }, [phase]);
+
+  const confirming = confirmBack !== null && status === "recording";
+
   return (
-    <div className="flex min-h-dvh flex-col">
-      <DrillHeader
-        {...props}
-        results={props.results ?? []}
-        current={outcome}
-        onEnd={() => {
-          stopSpeaking();
-          recorder.cancel();
-          props.onEnd();
-        }}
-      />
-      <main className="mx-auto flex w-full max-w-[828px] flex-1 flex-col px-6">
-        {phase.name === "feedback" ? (
-          <FeedbackView
-            key={phase.result.attemptId}
-            item={item}
-            text={phase.text}
-            result={phase.result}
-            autoStopped={!!phase.autoStopped}
-            inputMode={inputMode}
-            recorder={recorder}
-            timeUp={props.timeUp}
-            onNext={props.onNext}
-            onRetryItem={retryItem}
-            onOutcome={reportOutcome}
-            onResult={(result) =>
-              setPhase({
-                name: "feedback",
-                text: phase.text,
-                result,
-                autoStopped: phase.autoStopped,
-              })
-            }
-          />
-        ) : (
-          <PromptView
-            item={item}
-            phase={phase}
-            voiceLoading={voiceLoading}
-            inputMode={inputMode}
-            level={recorder.level}
-            onDone={() => finishRecording()}
-            onSkip={skip}
-            onSubmitText={(text, typing) => submitAttempt({ text, typing })}
-            onRetry={retryItem}
-          />
-        )}
-      </main>
-    </div>
+    <ActiveContext.Provider value={!reviewing && !confirming}>
+      <div className="flex min-h-dvh flex-col" inert={reviewing} aria-hidden={reviewing || undefined}>
+        <DrillHeader
+          {...props}
+          results={props.results ?? []}
+          current={outcome}
+          onEnd={() => {
+            stopSpeaking();
+            recorder.cancel();
+            props.onEnd();
+          }}
+          onBack={props.onReview ? (previous === undefined ? null : () => goBack(previous)) : undefined}
+          backLocked={status === "busy"}
+          pickable={reviewable.filter((i) => i < props.index)}
+          onPick={props.onReview ? goBack : undefined}
+        >
+          {confirming && (
+            <div
+              role="alertdialog"
+              aria-labelledby="back-confirm"
+              onKeyDown={(e) => e.key === "Escape" && setConfirmBack(null)}
+              className="anim-up absolute inset-x-6 top-full z-20 flex flex-wrap items-center gap-x-4 rounded-[14px] border border-line-strong bg-paper px-4 py-1.5 shadow-[0_6px_20px_rgba(27,31,42,.08)]"
+            >
+              <p id="back-confirm" className="mr-auto py-2 text-[14px]">
+                Nahrávání se zahodí.
+              </p>
+              <button type="button" onClick={() => setConfirmBack(null)} className="min-h-11 text-[14px] text-muted">
+                Nahrávat dál
+              </button>
+              <button type="button" autoFocus onClick={discardAndGoBack} className="min-h-11 text-[14px] font-semibold text-err">
+                Zahodit a vrátit se
+              </button>
+            </div>
+          )}
+        </DrillHeader>
+        <main className="mx-auto flex w-full max-w-[828px] flex-1 flex-col px-6">
+          {phase.name === "feedback" ? (
+            <FeedbackView
+              key={phase.result.attemptId}
+              item={item}
+              text={phase.text}
+              result={phase.result}
+              autoStopped={!!phase.autoStopped}
+              inputMode={inputMode}
+              recorder={recorder}
+              timeUp={props.timeUp}
+              onNext={props.onNext}
+              onRetryItem={retryItem}
+              onOutcome={reportOutcome}
+              onStatus={setFeedbackStatus}
+              pauseRef={pauseFeedbackRef}
+              onResult={(result) =>
+                setPhase({
+                  name: "feedback",
+                  text: phase.text,
+                  result,
+                  autoStopped: phase.autoStopped,
+                })
+              }
+            />
+          ) : (
+            <PromptView
+              item={item}
+              phase={phase}
+              voiceLoading={voiceLoading}
+              inputMode={inputMode}
+              level={recorder.level}
+              onDone={() => finishRecording()}
+              onSkip={skip}
+              onSubmitText={(text, typing) => submitAttempt({ text, typing })}
+              onRetry={retryItem}
+            />
+          )}
+        </main>
+      </div>
+    </ActiveContext.Provider>
   );
 }
 
@@ -388,19 +530,59 @@ function SoundToggle() {
 }
 
 /** One 44 px row: end, progress with each sentence's result, time left, sound. */
-function DrillHeader(props: { index: number; total: number; results: (Outcome | null)[]; current: Outcome | null; timeLeft: string; onEnd: () => void }) {
+export function DrillHeader(props: {
+  index: number;
+  total: number;
+  results: (Outcome | null)[];
+  current: Outcome | null;
+  timeLeft: string;
+  onEnd: () => void;
+  /** Back to the previous sentence that can be looked at; null: there is none. */
+  onBack?: (() => void) | null;
+  /** Transcribing, grading or checking: the back control waits a moment. */
+  backLocked?: boolean;
+  /** Earlier sentences that can be opened from the progress bar. */
+  pickable?: number[];
+  onPick?: (i: number) => void;
+  /** The earlier sentence on screen, while looking back. */
+  viewing?: number | null;
+  children?: ReactNode;
+}) {
+  const backOff = !props.onBack || props.backLocked;
   return (
-    <div className="pt-safe mx-auto w-full max-w-[828px] px-6 sm:pt-5">
+    <div className="pt-safe relative mx-auto w-full max-w-[828px] px-6 sm:pt-5">
       <div className="-mx-2.5 flex h-11 items-center gap-2.5">
-        <button type="button" onClick={props.onEnd} aria-label="Ukončit trénink" className="flex h-11 w-11 flex-none items-center justify-center text-muted">
-          <Icon name="x" />
-        </button>
-        <Progress done={props.results} current={props.current} index={props.index} total={props.total} />
+        <div className="flex flex-none">
+          <button type="button" onClick={props.onEnd} aria-label="Ukončit trénink" className="flex h-11 w-11 flex-none items-center justify-center text-muted">
+            <Icon name="x" />
+          </button>
+          {props.onBack !== undefined && (
+            <button
+              type="button"
+              onClick={backOff ? undefined : props.onBack!}
+              disabled={backOff}
+              aria-label="Předchozí věta"
+              className="flex h-11 w-11 flex-none items-center justify-center text-muted transition-opacity disabled:opacity-30"
+            >
+              <Icon name="back" />
+            </button>
+          )}
+        </div>
+        <Progress
+          done={props.results}
+          current={props.current}
+          index={props.index}
+          total={props.total}
+          pickable={props.backLocked ? [] : props.pickable}
+          onPick={props.onPick}
+          viewing={props.viewing}
+        />
         <span className="min-w-9 text-right text-[13px] text-muted tabular-nums" aria-label={`Zbývá ${props.timeLeft}`}>
           {props.timeLeft}
         </span>
         <SoundToggle />
       </div>
+      {props.children}
     </div>
   );
 }
@@ -644,6 +826,46 @@ function TypingZone(props: {
   );
 }
 
+/**
+ * "Moje · Jednoduchá": his sentence corrected, or the simple prewritten one (the item's first
+ * reference answer). Only when the two differ; after a failed answer his own comes first, after a
+ * passed one the simple one, unless he picked one by hand (kept for the next items).
+ */
+function targetVersions(item: Item, result: AttemptResult, text: string, excluded: boolean, saved: TargetVersion | null) {
+  const grade = result.grade;
+  const ownTarget = grade ? targetSentence(grade) : "";
+  const mustRepeat = !!grade && needsRepeat(grade, result.passed);
+  const simple = item.reference_answers[0]?.trim() ?? "";
+  const hasSwitch = !!grade && !excluded && !!ownTarget && !!simple && !sameWords(simple, ownTarget);
+  const version: TargetVersion = hasSwitch ? (saved ?? (result.passed ? "simple" : "own")) : "own";
+  /** The sentence on screen: what is read aloud, underlined and repeated. */
+  const target = version === "simple" ? simple : ownTarget;
+  const otherTarget = hasSwitch ? (version === "simple" ? ownTarget : simple) : "";
+  // A clean answer hides the block (nothing to correct) unless there is a simple version to offer.
+  const clean = !!ownTarget && sameWords(text, ownTarget);
+  const showTarget = !!ownTarget && (mustRepeat || !clean || hasSwitch);
+  return { hasSwitch, version, target, otherTarget, clean, showTarget };
+}
+
+function TargetSwitch(props: { version: TargetVersion; locked?: boolean; onChange: (v: TargetVersion) => void }) {
+  return (
+    <Segmented<TargetVersion>
+      label="Verze věty"
+      size="xs"
+      disabled={props.locked}
+      options={[
+        { value: "own", label: "Moje" },
+        { value: "simple", label: "Jednoduchá" },
+      ]}
+      value={props.version}
+      onChange={(v) => {
+        if (props.locked || v === props.version) return;
+        props.onChange(v);
+      }}
+    />
+  );
+}
+
 function FeedbackView(props: {
   item: Item;
   text: string;
@@ -656,32 +878,24 @@ function FeedbackView(props: {
   onRetryItem: () => void;
   onOutcome: (o: Outcome | null) => void;
   onResult: (r: AttemptResult) => void;
+  /** What the back control may do now (see DrillStatus). */
+  onStatus?: (s: DrillStatus) => void;
+  /** Filled with "stop everything that runs on its own" for the review of earlier sentences. */
+  pauseRef?: RefObject<(() => void) | null>;
 }) {
   const { item, text, result, inputMode, recorder } = props;
   const cancelRecorder = recorder.cancel;
   // After "Nesouhlasím" the parent swaps in the second opinion, so `result` is always current.
   const grade = result.grade;
-  const ownTarget = grade ? targetSentence(grade) : "";
   const mustRepeat = !!grade && needsRepeat(grade, result.passed);
 
   const [repeat, setRepeat] = useState<RepeatState>({ name: "idle" });
   const [tries, setTries] = useState(0);
   const [excluded, setExcluded] = useState(false);
 
-  // "Moje · Jednoduchá": his sentence corrected, or the simple prewritten one (the item's first
-  // reference answer). Only when the two differ; after a failed answer his own comes first,
-  // after a passed one the simple one, unless he picked one by hand (kept for the next items).
-  const simple = item.reference_answers[0]?.trim() ?? "";
-  const hasSwitch = !!grade && !excluded && !!ownTarget && !!simple && !sameWords(simple, ownTarget);
   const { targetVersion: savedVersion } = useSettings();
   const [swapped, setSwapped] = useState(false);
-  const version: TargetVersion = hasSwitch ? (savedVersion ?? (result.passed ? "simple" : "own")) : "own";
-  /** The sentence on screen: what is read aloud, underlined and repeated. */
-  const target = version === "simple" ? simple : ownTarget;
-  const otherTarget = hasSwitch ? (version === "simple" ? ownTarget : simple) : "";
-  // A clean answer hides the block (nothing to correct) unless there is a simple version to offer.
-  const clean = !!ownTarget && sameWords(text, ownTarget);
-  const showTarget = !!ownTarget && (mustRepeat || !clean || hasSwitch);
+  const { hasSwitch, version, target, otherTarget, clean, showTarget } = targetVersions(item, result, text, excluded, savedVersion);
   const speakMs = estimateSpeechMs(target);
   /** The sentence the last repeat passed against (a switch afterwards does not carry the tick). */
   const [passedFor, setPassedFor] = useState<string | null>(null);
@@ -797,7 +1011,7 @@ function FeedbackView(props: {
     if (passed) {
       setPassedFor(target);
       playCue("repeatOk");
-      if (autoRef.current) setAutoNext(REPEAT_ADVANCE_MS);
+      if (autoRef.current) setAutoNext(advanceMs(target));
       return;
     }
     await wait(playCue("fail"));
@@ -856,7 +1070,7 @@ function FeedbackView(props: {
     (async () => {
       await wait(Math.max(0, cueEndsAtRef.current! - performance.now()) + 150);
       if (cancelled || !autoRef.current) return;
-      if (!mustRepeat) setAutoNext(CLEAN_ADVANCE_MS);
+      if (!mustRepeat) setAutoNext(advanceMs(text, showTarget ? target : ""));
       else if (inputMode === "voice") await autoRepeat();
     })();
     return () => {
@@ -1139,18 +1353,20 @@ function FeedbackView(props: {
   const underline: UnderlineState =
     (done && passedFor === target) || (clean && result.passed && version === "own") ? "ok" : playing && !voiceLoading ? "playing" : "idle";
   const locked = repeat.name === "recording" || repeat.name === "checking";
+  const status: DrillStatus =
+    repeat.name === "recording" ? "recording" : repeat.name === "checking" || retrying || dispute.state === "loading" ? "busy" : "idle";
+  const { onStatus, pauseRef } = props;
+  useEffect(() => onStatus?.(status), [status, onStatus]);
+  const turnAsideRef = useRef(turnAside);
+  useLayoutEffect(() => {
+    turnAsideRef.current = turnAside;
+    if (pauseRef) pauseRef.current = () => turnAsideRef.current();
+  });
   const switcher = hasSwitch ? (
-    <Segmented<TargetVersion>
-      label="Verze věty"
-      size="xs"
-      disabled={locked}
-      options={[
-        { value: "own", label: "Moje" },
-        { value: "simple", label: "Jednoduchá" },
-      ]}
-      value={version}
+    <TargetSwitch
+      version={version}
+      locked={locked}
       onChange={(v) => {
-        if (locked || v === version) return;
         turnAside(); // stops the voice and the automatic move on
         if (repeat.name === "result" && !repeat.passed) setRepeat({ name: "idle" });
         setSwapped(true);
@@ -1247,7 +1463,13 @@ function FeedbackView(props: {
           ) : null
         }
       >
-        <DetailsContent grade={grade} item={item} onScreen={showTarget && !excluded ? [target, otherTarget] : []} metrics={result.metrics} inputMode={inputMode} />
+        <DetailsContent
+          grade={grade}
+          item={item}
+          onScreen={showTarget && !excluded ? [target, otherTarget] : []}
+          metrics={result.metrics}
+          inputMode={inputMode}
+        />
       </DetailsSheet>
     </div>
   );
@@ -1305,5 +1527,148 @@ function TextRepeat(props: {
         </button>
       )}
     </form>
+  );
+}
+
+/**
+ * An earlier sentence of this session, only to read: the result as it was left (verdict, his
+ * sentence with the strikes, the target with Moje · Jednoduchá, the voice, Podrobnosti). Nothing
+ * is recorded, repeated or graded here and nothing goes to the server. One main button goes back
+ * to the current sentence.
+ */
+export function ReviewView(props: {
+  item: Item;
+  record: ReviewRecord;
+  /** The sentence on screen and the current one of the session. */
+  viewing: number;
+  index: number;
+  total: number;
+  results: (Outcome | null)[];
+  inputMode: InputMode;
+  timeLeft: string;
+  reviewable: number[];
+  onPick: (i: number) => void;
+  onReturn: () => void;
+  onEnd: () => void;
+}) {
+  const { item, record, viewing, index } = props;
+  const { result, text } = record;
+  const grade = result.grade;
+  const excluded = props.results[viewing] === "excluded";
+  const { targetVersion: savedVersion } = useSettings();
+  const [swapped, setSwapped] = useState(false);
+  const { hasSwitch, version, target, otherTarget, clean, showTarget } = targetVersions(item, result, text, excluded, savedVersion);
+  const [playing, setPlaying] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsButtonRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLParagraphElement>(null);
+
+  // A screen reader hears where it is; the voice stops when he leaves.
+  useEffect(() => {
+    titleRef.current?.focus();
+    return () => stopSpeaking();
+  }, []);
+
+  async function togglePlay() {
+    if (playing) return stopSpeaking();
+    setPlaying(true);
+    await speak(target);
+    setPlaying(false);
+  }
+
+  const earlier = props.reviewable.filter((i) => i < viewing).pop();
+  const later = props.reviewable.find((i) => i > viewing && i < index);
+  usePrimaryKey(detailsOpen ? null : props.onReturn);
+
+  return (
+    <div className="fixed inset-0 z-[55] overflow-y-auto bg-paper">
+      <div className="flex min-h-dvh flex-col">
+        <DrillHeader
+          index={index}
+          total={props.total}
+          results={props.results}
+          current={props.results[index] ?? null}
+          timeLeft={props.timeLeft}
+          onEnd={props.onEnd}
+          onBack={earlier === undefined ? null : () => props.onPick(earlier)}
+          pickable={props.reviewable.filter((i) => i < index)}
+          onPick={props.onPick}
+          viewing={viewing}
+        />
+        <main className="mx-auto flex w-full max-w-[828px] flex-1 flex-col px-6">
+          <p ref={titleRef} tabIndex={-1} className="cap mt-2 text-accent outline-none sm:mt-6">
+            Věta {viewing + 1} z {props.total} · prohlížíš
+          </p>
+          <div className="mt-1.5">
+            <PromptLine item={item} />
+            {item.context && <p className="mt-0.5 font-serif text-[13px] text-muted italic sm:text-[15px]">{item.context}</p>}
+          </div>
+          <div className="mt-2.5 short:mt-1.5 sm:mt-5">
+            {grade ? (
+              <>
+                <Verdict passed={result.passed} onTime={result.onTime} excluded={excluded} />
+                {!excluded && <MeaningNote grade={grade} />}
+              </>
+            ) : (
+              <p className="font-serif text-[24px] leading-[1.1]">Hodnocení se nepovedlo</p>
+            )}
+          </div>
+          <div className="mt-3 short:mt-2 sm:mt-6">
+            <SaidLine text={text} grade={grade} typed={props.inputMode === "text"} />
+          </div>
+          {grade && showTarget && !excluded && (
+            <div className="mt-3 short:mt-2 sm:mt-6">
+              <TargetBlock
+                target={target}
+                other={otherTarget}
+                swapped={swapped}
+                switcher={
+                  hasSwitch ? (
+                    <TargetSwitch
+                      version={version}
+                      onChange={(v) => {
+                        stopSpeaking();
+                        setSwapped(true);
+                        updateSettings({ targetVersion: v });
+                      }}
+                    />
+                  ) : null
+                }
+                underline={clean && result.passed && version === "own" ? "ok" : playing ? "playing" : "idle"}
+                speakMs={estimateSpeechMs(target)}
+                playing={playing}
+                onPlay={ttsSupported() ? () => void togglePlay() : null}
+              />
+            </div>
+          )}
+          <BottomZone
+            word={`Zpět na větu ${index + 1}`}
+            shape="calm"
+            button={<MainButton form="next" label={`Zpět na větu ${index + 1}`} onClick={props.onReturn} />}
+            right={later !== undefined ? <ZoneLink onClick={() => props.onPick(later)}>Následující</ZoneLink> : undefined}
+            left={
+              grade && !excluded ? (
+                <DetailsToggle open={detailsOpen} onToggle={() => (stopSpeaking(), setDetailsOpen(true))} buttonRef={detailsButtonRef} />
+              ) : undefined
+            }
+          />
+        </main>
+      </div>
+      <DetailsSheet
+        open={detailsOpen}
+        onClose={() => {
+          setDetailsOpen(false);
+          detailsButtonRef.current?.focus();
+        }}
+      >
+        <DetailsContent
+          grade={grade}
+          item={item}
+          onScreen={showTarget && !excluded ? [target, otherTarget] : []}
+          metrics={result.metrics}
+          inputMode={props.inputMode}
+        />
+      </DetailsSheet>
+    </div>
   );
 }

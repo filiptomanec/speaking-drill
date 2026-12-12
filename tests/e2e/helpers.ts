@@ -92,6 +92,6 @@ export async function next(page: Page, from: number, opts: { click?: boolean } =
   }
   const summary = page.getByRole("heading", { name: /z \d+ správně a včas/ });
   const nextItem = page.getByRole("img", { name: new RegExp(`^Věta ${from + 1} z \\d+$`) });
-  await expect(summary.or(nextItem)).toBeVisible({ timeout: 10_000 });
+  await expect(summary.or(nextItem)).toBeVisible({ timeout: 15_000 });
   return summary.isVisible();
 }
