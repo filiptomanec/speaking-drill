@@ -1221,7 +1221,7 @@ function FeedbackView(props: {
           ) : null
         }
       >
-        <DetailsContent grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} hideIdiomatic={!!better} />
+        <DetailsContent grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} />
       </DetailsSheet>
     </div>
   );

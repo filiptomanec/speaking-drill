@@ -192,7 +192,7 @@ export function BetterTip({ text }: { text: string }) {
   return (
     <section className="anim-up [animation-delay:300ms]">
       <p className="cap">Ještě líp · nepovinné</p>
-      <p className="mt-1 line-clamp-3 font-serif text-[19px] leading-[1.3] text-pretty sm:text-[26px]">{text}</p>
+      <p className="mt-1 line-clamp-4 font-serif text-[19px] leading-[1.3] text-pretty sm:text-[26px]">{text}</p>
     </section>
   );
 }
@@ -204,8 +204,6 @@ export function DetailsContent(props: {
   target: string;
   metrics: AttemptMetrics;
   inputMode: "voice" | "text";
-  /** The idiomatic version is already on screen as "Ještě líp". */
-  hideIdiomatic?: boolean;
 }) {
   const { grade, item, target, metrics, inputMode } = props;
   const errors = grade ? sortErrors(grade.errors) : [];
@@ -226,7 +224,7 @@ export function DetailsContent(props: {
           <p className="text-sm leading-relaxed">{grade.avoided_note_cs}</p>
         </div>
       )}
-      {idiomatic && !props.hideIdiomatic && !sameWords(idiomatic, target) && (
+      {idiomatic && !sameWords(idiomatic, target) && (
         <div>
           <p className="cap mb-1">Idiomatičtěji</p>
           <p className="font-serif text-lg leading-snug">{idiomatic}</p>

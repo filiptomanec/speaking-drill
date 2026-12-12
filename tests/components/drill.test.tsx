@@ -250,9 +250,9 @@ describe("the result screen", () => {
     expect(screen.getByText("Ještě líp · nepovinné")).toBeInTheDocument();
     expect(screen.getByText("Sure, I'll have it ready by Friday.")).toBeInTheDocument();
     expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument(); // his answer was the target
-    // Not twice: the details leave it out.
+    // A long one is cut on the result screen; the details keep it whole.
     openDetails();
-    expect(screen.queryByText("Idiomatičtěji")).not.toBeInTheDocument();
+    expect(screen.getByText("Idiomatičtěji")).toBeInTheDocument();
   });
 
   it("no tip for a translation, a failed answer or one that must be repeated", async () => {
