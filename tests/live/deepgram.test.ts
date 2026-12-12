@@ -1,4 +1,6 @@
 // Real Deepgram transcription of the bundled WAVs. Skips without DEEPGRAM_API_KEY.
+// The WAVs are macOS `say` speech (16 kHz mono PCM), e.g.
+//   say -v Samantha -o tests/fixtures/answer.wav --data-format=LEI16@16000 "I think we should move…"
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { isFiller } from "@/lib/metrics";
