@@ -9,7 +9,7 @@
     "lint": "eslint",
     "content:generate": "tsx scripts/generate-content.ts",
     "content:seed": "tsx scripts/seed.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "test": "vitest run --project unit --project components --project integration",
