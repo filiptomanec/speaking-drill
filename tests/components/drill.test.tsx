@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup as cleanupView, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLEAN_ADVANCE_MS, Drill, REPEAT_ADVANCE_MS } from "@/components/trainer/drill";
@@ -236,6 +236,39 @@ describe("the result screen", () => {
     expect(props.onNext).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(200));
     expect(props.onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("a quick answer that passed offers the richer version as an optional tip, not a correction", async () => {
+    const q = item({ mode: "quick_answer", prompt: "Can you finish the card limits screen by Friday?" });
+    mockFetch({
+      "/api/attempts": () =>
+        result({ grade: grade({ target_sentence: "Yes, I can do it by Friday.", natural_idiomatic: "Sure, I'll have it ready by Friday." }) }),
+    });
+    renderDrill({ item: q });
+    await typeAnswer("Yes, I can do it by Friday.");
+    expect(await screen.findByText("Splněno")).toBeInTheDocument();
+    expect(screen.getByText("Ještě líp · nepovinné")).toBeInTheDocument();
+    expect(screen.getByText("Sure, I'll have it ready by Friday.")).toBeInTheDocument();
+    expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument(); // his answer was the target
+    // Not twice: the details leave it out.
+    openDetails();
+    expect(screen.queryByText("Idiomatičtěji")).not.toBeInTheDocument();
+  });
+
+  it("no tip for a translation, a failed answer or one that must be repeated", async () => {
+    const routes = [
+      { over: {}, it: item() }, // translation
+      { over: { passed: false }, it: item({ mode: "quick_answer" }) },
+      { over: { grade: grade({ ...withErrors, natural_idiomatic: "Sure thing." }) }, it: item({ mode: "quick_answer" }) },
+    ];
+    for (const r of routes) {
+      mockFetch({ "/api/attempts": () => result({ grade: grade({ natural_idiomatic: "Sure thing." }), ...r.over }) });
+      renderDrill({ item: r.it });
+      await typeAnswer("We won't make it");
+      await screen.findByText(/^(Splněno|Nesplněno)$/);
+      expect(screen.queryByText("Ještě líp · nepovinné")).not.toBeInTheDocument();
+      cleanupView();
+    }
   });
 
   it("the clock ticking (a new recorder object and props each second) does not restart the automatic move", async () => {

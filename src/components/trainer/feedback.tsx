@@ -177,8 +177,36 @@ export function DetailsToggle({ open, onToggle, buttonRef }: { open: boolean; on
   );
 }
 
+/**
+ * A quick answer that passed: the grader's richer version, offered as an optional idea, not as a
+ * correction (a short direct reply is a complete answer). Null when there is nothing to add.
+ */
+export function betterVersion(grade: Grade | null, item: Item, passed: boolean | null, said: string, target: string) {
+  const idiomatic = grade?.natural_idiomatic?.trim() ?? "";
+  if (item.mode !== "quick_answer" || !passed || !idiomatic) return null;
+  if (sameWords(idiomatic, said) || (target && sameWords(idiomatic, target))) return null;
+  return idiomatic;
+}
+
+export function BetterTip({ text }: { text: string }) {
+  return (
+    <section className="anim-up [animation-delay:300ms]">
+      <p className="cap">Ještě líp · nepovinné</p>
+      <p className="mt-1 line-clamp-3 font-serif text-[19px] leading-[1.3] text-pretty sm:text-[26px]">{text}</p>
+    </section>
+  );
+}
+
 /** Everything beyond the essentials: each mistake explained, speed, the phrase to remember… */
-export function DetailsContent(props: { grade: Grade | null; item: Item; target: string; metrics: AttemptMetrics; inputMode: "voice" | "text" }) {
+export function DetailsContent(props: {
+  grade: Grade | null;
+  item: Item;
+  target: string;
+  metrics: AttemptMetrics;
+  inputMode: "voice" | "text";
+  /** The idiomatic version is already on screen as "Ještě líp". */
+  hideIdiomatic?: boolean;
+}) {
   const { grade, item, target, metrics, inputMode } = props;
   const errors = grade ? sortErrors(grade.errors) : [];
   const idiomatic = grade?.natural_idiomatic?.trim() ?? "";
@@ -198,7 +226,7 @@ export function DetailsContent(props: { grade: Grade | null; item: Item; target:
           <p className="text-sm leading-relaxed">{grade.avoided_note_cs}</p>
         </div>
       )}
-      {idiomatic && !sameWords(idiomatic, target) && (
+      {idiomatic && !props.hideIdiomatic && !sameWords(idiomatic, target) && (
         <div>
           <p className="cap mb-1">Idiomatičtěji</p>
           <p className="font-serif text-lg leading-snug">{idiomatic}</p>

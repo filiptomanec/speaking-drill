@@ -221,6 +221,7 @@ export function Trainer({
             timeLeft={formatLeft(left)}
             timeUp={left <= 0 || running.index + 1 >= running.items.length}
             results={running.results}
+            nextItem={running.items[running.index + 1]}
             onOutcome={onOutcome}
             onNext={next}
             onEnd={finish}

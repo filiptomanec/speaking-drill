@@ -61,10 +61,31 @@ export function unlockTts() {
   window.speechSynthesis.speak(u);
 }
 
+/** Requests still on their way (text → promise), so a preload and the playback share one. */
+const pendingVoice = new Map<string, Promise<string | null>>();
+
 /** Generated speech for a text (null when the server cannot provide it). */
-async function fetchVoice(text: string): Promise<string | null> {
+function fetchVoice(text: string): Promise<string | null> {
   const cached = voiceCache.get(text);
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
+  let p = pendingVoice.get(text);
+  if (!p) {
+    p = loadVoice(text).finally(() => pendingVoice.delete(text));
+    pendingVoice.set(text, p);
+  }
+  return p;
+}
+
+/**
+ * Starts generating the speech for a text that will be read soon (a voice takes 2–3 s to make),
+ * so the reading starts at once. Only fills the cache; plays nothing.
+ */
+export function preloadSpeech(text: string) {
+  if (!SERVER_VOICE || !text.trim() || typeof fetch === "undefined") return;
+  void fetchVoice(text);
+}
+
+async function loadVoice(text: string): Promise<string | null> {
   try {
     const res = await fetch("/api/tts", {
       method: "POST",
@@ -92,7 +113,7 @@ async function fetchVoice(text: string): Promise<string | null> {
  * audible on an iPhone in silent mode); the browser's own synthesis is the fallback. A timeout
  * guards against playback that never reports its end.
  */
-export function speak(text: string, rate = 0.95): Promise<{ ok: boolean }> {
+export function speak(text: string, rate = 0.95, opts: { onStart?: () => void } = {}): Promise<{ ok: boolean }> {
   return new Promise((resolve) => {
     const el = SERVER_VOICE ? audioElement() : null;
     if (!el && !ttsSupported()) return resolve({ ok: false });
@@ -115,8 +136,16 @@ export function speak(text: string, rate = 0.95): Promise<{ ok: boolean }> {
         el.pause();
       }
       if (cancelCurrent === cancel) cancelCurrent = null;
+      started();
       logAudio("tts_end", { how, ms: Math.round(performance.now() - t0) });
       resolve({ ok });
+    };
+    // Tells the caller that the voice is heard now (until then it is loading).
+    let didStart = false;
+    const started = () => {
+      if (didStart) return;
+      didStart = true;
+      opts.onStart?.();
     };
     const cancel = () => finish(false, "cancelled");
     cancelCurrent = cancel;
@@ -140,8 +169,16 @@ export function speak(text: string, rate = 0.95): Promise<{ ok: boolean }> {
       u.onerror = (e?: SpeechSynthesisErrorEvent) => finish(false, `error:${e?.error ?? "?"}`);
       logAudio("tts_speak", { words, voice: voice?.name ?? null, releasedMic, engine: "browser" });
       guard();
-      if (releasedMic) void routeReady().then(() => !done && window.speechSynthesis.speak(u));
-      else window.speechSynthesis.speak(u);
+      if (releasedMic)
+        void routeReady().then(() => {
+          if (done) return;
+          window.speechSynthesis.speak(u);
+          started();
+        });
+      else {
+        window.speechSynthesis.speak(u);
+        started();
+      }
     };
 
     if (!el) return speakWithBrowser();
@@ -164,6 +201,7 @@ export function speak(text: string, rate = 0.95): Promise<{ ok: boolean }> {
       guard();
       try {
         await el.play();
+        started();
         logAudio("tts_started", { ms: Math.round(performance.now() - t0) });
       } catch (e) {
         if (done) return;

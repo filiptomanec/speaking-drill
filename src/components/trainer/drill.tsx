@@ -7,6 +7,8 @@ import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
 import { Icon, InkLine, type LineShape, MainButton, type Outcome, outcomeOf, Progress } from "@/components/ink";
 import {
+  BetterTip,
+  betterVersion,
   DetailsContent,
   DetailsSheet,
   DetailsToggle,
@@ -20,7 +22,7 @@ import {
 } from "./feedback";
 import { getSettings, updateSettings, useSettings } from "./settings";
 import { playCue, wait } from "./sounds";
-import { speak, stopSpeaking, ttsSupported } from "./tts";
+import { preloadSpeech, speak, stopSpeaking, ttsSupported } from "./tts";
 import type { useRecorder } from "./use-recorder";
 
 type Recorder = ReturnType<typeof useRecorder>;
@@ -134,11 +136,15 @@ export function Drill(props: {
   timeUp: boolean;
   /** Results of the sentences so far (progress segments). */
   results?: (Outcome | null)[];
+  /** The sentence after this one: its question voice is made ahead of time. */
+  nextItem?: Item;
   onOutcome?: (o: Outcome | null) => void;
   onNext: () => void;
   onEnd: () => void;
 }) {
   const { item, inputMode, recorder, sessionId } = props;
+  // The server voice is still being made: the screen says so instead of going quiet.
+  const [voiceLoading, setVoiceLoading] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const onOutcomeRef = useRef(props.onOutcome);
   useEffect(() => {
@@ -185,11 +191,18 @@ export function Drill(props: {
     shownAtRef.current = performance.now();
     anchorRef.current = shownAtRef.current;
     if (inputMode !== "voice") return;
+    const next = props.nextItem;
+    const preloadNext = () => {
+      if (next?.mode === "quick_answer") preloadSpeech(next.prompt);
+    };
     (async () => {
       if (item.mode === "quick_answer" && ttsSupported()) {
-        await speak(item.prompt);
+        setVoiceLoading(true);
+        await speak(item.prompt, undefined, { onStart: () => setVoiceLoading(false) });
+        setVoiceLoading(false);
         if (cancelled) return;
       }
+      preloadNext(); // after this question's own voice, so the two don't compete
       // Latency is measured from the end of the question audio (or from showing the prompt).
       anchorRef.current = performance.now();
       await startRecording();
@@ -336,6 +349,7 @@ export function Drill(props: {
           <PromptView
             item={item}
             phase={phase}
+            voiceLoading={voiceLoading}
             inputMode={inputMode}
             level={recorder.level}
             onDone={() => finishRecording()}
@@ -465,6 +479,7 @@ function PromptView(props: {
   onSkip: () => void;
   onSubmitText: (text: string, typing: TypingData) => void;
   onRetry: () => void;
+  voiceLoading?: boolean;
 }) {
   const { item, phase } = props;
   const processing = phase.name === "transcribing" || phase.name === "grading";
@@ -494,7 +509,12 @@ function PromptView(props: {
     );
   } else if (phase.name === "speaking") {
     zone = (
-      <BottomZone word="Poslouchej…" shape="reading" button={<MainButton form="skip" label="Přeskočit čtení" onClick={stopSpeaking} />} right={skipLink} />
+      <BottomZone
+        word={props.voiceLoading ? "Načítám hlas…" : "Poslouchej…"}
+        shape={props.voiceLoading ? "waiting" : "reading"}
+        button={<MainButton form="skip" label="Přeskočit čtení" onClick={stopSpeaking} />}
+        right={skipLink}
+      />
     );
   } else if (phase.name === "recording") {
     zone = (
@@ -663,6 +683,8 @@ function FeedbackView(props: {
   const [repeat, setRepeat] = useState<RepeatState>({ name: "idle" });
   const [tries, setTries] = useState(0);
   const [excluded, setExcluded] = useState(false);
+  // Only on a screen with nothing to repeat: it stays short, and a tip never reads as a correction.
+  const better = !mustRepeat && !excluded ? betterVersion(grade, item, result.passed, text, target) : null;
   const [dispute, setDispute] = useState<{
     state: "idle" | "loading" | "done" | "error";
     message?: string;
@@ -671,6 +693,12 @@ function FeedbackView(props: {
   const [retrying, setRetrying] = useState(false);
   const [typed, setTyped] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [voiceLoading, setVoiceLoading] = useState(false);
+  // Voice: start making the target's voice as soon as the grade is here (it takes 2–3 s), so
+  // it is ready by the time the verdict tone has played.
+  useEffect(() => {
+    if (inputMode === "voice" && target) preloadSpeech(target);
+  }, [inputMode, target]);
   const [detailsOpen, setDetailsOpen] = useState(false);
   /** Delay of the pending automatic move to the next item (null: none). */
   const [autoNext, setAutoNext] = useState<number | null>(null);
@@ -785,9 +813,7 @@ function FeedbackView(props: {
     const settings = getSettings();
     if (settings.autoPlayTarget && ttsSupported()) {
       setRepeat({ name: "listening" });
-      setPlaying(true);
-      await speak(target);
-      setPlaying(false);
+      await playTarget();
       if (gen !== genRef.current) return; // the learner started the repeat by hand
       if (!autoRef.current) {
         setRepeat({ name: "idle" });
@@ -804,8 +830,15 @@ function FeedbackView(props: {
       return;
     }
     if (repeat.name === "recording" || repeat.name === "checking") return;
+    await playTarget();
+  }
+
+  /** Reads the target; until the voice is heard, the screen says it is loading. */
+  async function playTarget() {
     setPlaying(true);
-    await speak(target);
+    setVoiceLoading(true);
+    await speak(target, undefined, { onStart: () => setVoiceLoading(false) });
+    setVoiceLoading(false);
     setPlaying(false);
   }
 
@@ -1037,8 +1070,8 @@ function FeedbackView(props: {
     switch (repeat.name) {
       case "listening":
         zone = {
-          word: "Poslouchej…",
-          shape: "reading",
+          word: voiceLoading ? "Načítám hlas…" : "Poslouchej…",
+          shape: voiceLoading ? "waiting" : "reading",
           readMs: speakMs,
           button: <MainButton form="skip" label="Nahrát hned" onClick={() => void startRepeat()} />,
         };
@@ -1101,7 +1134,7 @@ function FeedbackView(props: {
     }
   }
 
-  const underline: UnderlineState = repeat.name === "result" && repeat.passed ? "ok" : playing ? "playing" : "idle";
+  const underline: UnderlineState = repeat.name === "result" && repeat.passed ? "ok" : playing && !voiceLoading ? "playing" : "idle";
 
   return (
     <div className="flex flex-1 flex-col">
@@ -1145,6 +1178,12 @@ function FeedbackView(props: {
         </div>
       )}
 
+      {better && (
+        <div className="mt-3 short:mt-2 sm:mt-6">
+          <BetterTip text={better} />
+        </div>
+      )}
+
       <BottomZone
         word={zone.word}
         wordTone={zone.tone}
@@ -1182,7 +1221,7 @@ function FeedbackView(props: {
           ) : null
         }
       >
-        <DetailsContent grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} />
+        <DetailsContent grade={grade} item={item} target={target} metrics={result.metrics} inputMode={inputMode} hideIdiomatic={!!better} />
       </DetailsSheet>
     </div>
   );
