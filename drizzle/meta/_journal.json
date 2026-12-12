@@ -15,6 +15,13 @@
       "when": 1797080240873,
       "tag": "0001_auth_failures_ip",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797084000320,
+      "tag": "0002_transcribe_usage",
+      "breakpoints": true
     }
   ]
 }

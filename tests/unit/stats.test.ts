@@ -119,6 +119,17 @@ describe("weeklyStats", () => {
     expect(w).toMatchObject({ latencyMedian: 2000, latencyN: 2, wpmMedian: 120, wpmN: 2, msPerWordMedian: 800, msPerWordN: 1 });
   });
 
+  it("speed medians ignore reviews of items seen before (regression: reviews made the trend look faster)", () => {
+    const list = [
+      a({ mode: "quick_answer", first_word_latency_ms: 3000, words_per_minute: 100 }),
+      a({ mode: "quick_answer", is_new_item: false, first_word_latency_ms: 500, words_per_minute: 200 }),
+      a({ mode: "translation", ms_per_reference_word: 1000 }),
+      a({ mode: "translation", is_new_item: false, ms_per_reference_word: 300 }),
+    ];
+    const w = weeklyStats(list, "voice", 1, NOW)[0];
+    expect(w).toMatchObject({ latencyMedian: 3000, latencyN: 1, msPerWordMedian: 1000, msPerWordN: 1, wpmN: 2 });
+  });
+
   it("returns oldest week first with sample counts", () => {
     const weeks = weeklyStats([a({ created_at: "2026-11-25T10:00:00Z" })], "voice", 3, NOW);
     expect(weeks.map((x) => x.newN)).toEqual([1, 0, 0]);

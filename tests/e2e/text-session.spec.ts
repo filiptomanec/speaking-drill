@@ -14,8 +14,8 @@ for (const mode of ["Bleskový překlad", "Rychlá odpověď"] as const) {
       done = await next(page);
     }
     expect(done).toBe(true);
-    await expect(page.getByText(new RegExp(`Splněno ${answered} z ${answered}`))).toBeVisible();
-    await expect(page.getByText("Rychlost se počítá jen u splněných odpovědí.")).toBeVisible();
+    await expect(page.getByText(new RegExp(`splněno ${answered} z ${answered}`, "i"))).toBeVisible();
+    await expect(page.getByText("Rychlost se počítá jen u splněných odpovědí na nové věty.")).toBeVisible();
     await page.getByRole("button", { name: "Zpět na přehled" }).click();
     await expect(page.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeVisible();
   });

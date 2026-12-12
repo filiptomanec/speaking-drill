@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, type InputMode } from "@/lib/config";
+import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, MAX_RESPONSE_CHARS, type InputMode } from "@/lib/config";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
 import { GradeAside, GradeBody, repeatTarget, SpeedLine, Verdict } from "./feedback";
@@ -24,7 +24,8 @@ type RepeatState =
   | { name: "idle" }
   | { name: "recording" }
   | { name: "checking" }
-  | { name: "result"; passed: boolean; said: string; tries: number };
+  | { name: "result"; passed: boolean; said: string; tries: number }
+  | { name: "micError" };
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -198,7 +199,7 @@ export function Drill(props: {
             timeUp={props.timeUp}
             onNext={props.onNext}
             onRetryItem={retryItem}
-            onResult={(result) => setPhase({ name: "feedback", text: phase.text, result })}
+            onResult={(result) => setPhase({ name: "feedback", text: phase.text, result, autoStopped: phase.autoStopped })}
           />
         ) : (
           <PromptView
@@ -372,7 +373,13 @@ function VoiceControls({ speaking, level, onDone, onSkip }: { speaking: boolean;
   }, [speaking]);
   return (
     <div className="mt-auto flex flex-col items-center gap-3 pt-10 sm:mt-16 sm:flex-row sm:gap-6">
-      <RecordButton active={!speaking} level={level} onClick={onDone} label="Ukončit nahrávání" />
+      {/* While the question plays, the button cuts it short; recording then starts as usual. */}
+      <RecordButton
+        active={!speaking}
+        level={level}
+        onClick={speaking ? stopSpeaking : onDone}
+        label={speaking ? "Přeskočit čtení otázky" : "Ukončit nahrávání"}
+      />
       <div className="text-center sm:text-left">
         <p className="text-sm sm:text-base">
           {speaking ? "Poslouchej otázku…" : `Poslouchám · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`}
@@ -418,6 +425,7 @@ function TypingBox({ mode, onSubmit, onSkip }: { mode: Item["mode"]; onSubmit: (
         autoFocus
         rows={mode === "quick_answer" ? 5 : 3}
         value={text}
+        maxLength={MAX_RESPONSE_CHARS}
         autoCapitalize="sentences"
         autoCorrect="off"
         spellCheck={false}
@@ -471,18 +479,22 @@ function FeedbackView(props: {
   const { item, text, result, inputMode, recorder } = props;
   const [repeat, setRepeat] = useState<RepeatState>({ name: "idle" });
   const [excluded, setExcluded] = useState(false);
-  const [dispute, setDispute] = useState<{ state: "idle" | "loading" | "done" | "error"; grade?: Grade; passed?: boolean; message?: string }>({
-    state: "idle",
-  });
+  const [dispute, setDispute] = useState<{ state: "idle" | "loading" | "done" | "error"; message?: string }>({ state: "idle" });
+  const [excludeError, setExcludeError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [typed, setTyped] = useState("");
 
-  const grade = dispute.state === "done" && dispute.grade ? dispute.grade : result.grade;
+  // After "Nesouhlasím" the parent swaps in the second opinion, so `result` is always current.
+  const grade = result.grade;
   const target = grade ? repeatTarget(grade) : "";
   const hadErrors = !!grade && (!result.passed || grade.errors.some((e) => e.severity !== "cosmetic"));
   const tries = repeat.name === "result" ? repeat.tries : 0;
   const canContinue =
-    excluded || !grade || !hadErrors || (repeat.name === "result" && (repeat.passed || repeat.tries >= 2));
+    excluded ||
+    !grade ||
+    !hadErrors ||
+    repeat.name === "micError" ||
+    (repeat.name === "result" && (repeat.passed || repeat.tries >= 2));
 
   async function checkRepeat(said: string) {
     setRepeat({ name: "checking" });
@@ -511,7 +523,8 @@ function FeedbackView(props: {
       await recorder.start();
       setRepeat({ name: "recording" });
     } catch {
-      /* mic error shown elsewhere */
+      // Without a microphone the mandatory repeat cannot happen: say so and let the user go on.
+      setRepeat({ name: "micError" });
     }
   }
 
@@ -527,15 +540,22 @@ function FeedbackView(props: {
   }, [repeat.name]);
 
   async function exclude() {
-    await postJson(`/api/attempts/${result.attemptId}/exclude`).catch(() => {});
-    setExcluded(true);
+    setExcludeError(null);
+    try {
+      await postJson(`/api/attempts/${result.attemptId}/exclude`);
+      setExcluded(true);
+    } catch (e) {
+      setExcludeError(`Vyřazení se nepovedlo: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   async function disagree() {
     setDispute({ state: "loading" });
     try {
-      const r = await postJson<{ grade: Grade; passed: boolean }>(`/api/attempts/${result.attemptId}/dispute`);
-      setDispute({ state: "done", grade: r.grade, passed: r.passed });
+      const r = await postJson<{ grade: Grade; passed: boolean; onTime: boolean }>(`/api/attempts/${result.attemptId}/dispute`);
+      // The second opinion replaces the verdict everywhere: on time, the repeat duty, stats.
+      props.onResult({ ...result, grade: r.grade, passed: r.passed, onTime: r.onTime });
+      setDispute({ state: "done" });
     } catch (e) {
       setDispute({ state: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -548,12 +568,15 @@ function FeedbackView(props: {
         `/api/attempts/${result.attemptId}/grade`,
       );
       props.onResult({ ...result, grade: r.grade, passed: r.passed, onTime: r.onTime, gradingError: r.gradingError });
+    } catch (e) {
+      // e.g. the daily cap: keep the attempt on screen with the reason.
+      props.onResult({ ...result, gradingError: e instanceof Error ? e.message : String(e) });
     } finally {
       setRetrying(false);
     }
   }
 
-  const passed = dispute.state === "done" ? dispute.passed ?? null : result.passed;
+  const passed = result.passed;
 
   return (
     <div className="flex flex-1 flex-col pt-8 sm:pt-10">
@@ -621,6 +644,9 @@ function FeedbackView(props: {
         <div className="mt-8 border-t border-line pt-5">
           <p className="cap mb-1">{hadErrors ? "Teď to řekni správně" : "Zopakuj si to nahlas (nepovinné)"}</p>
           <p className="font-serif text-lg leading-snug sm:text-xl">{target}</p>
+          {repeat.name === "micError" && (
+            <p className="mt-2 text-sm text-err">Mikrofon se nepodařilo spustit. Zkus to znovu, nebo pokračuj dál.</p>
+          )}
           {repeat.name === "result" && (
             <p className={`mt-2 text-sm ${repeat.passed ? "text-ok" : "text-err"}`}>
               {repeat.passed ? "✓ Sedí." : repeat.tries >= 2 ? "Pořád to nesedí – můžeš pokračovat." : "Ještě to nesedí, zkus to znovu."}
@@ -646,7 +672,7 @@ function FeedbackView(props: {
                   ? "Hotovo ■"
                   : repeat.name === "checking"
                     ? "Kontroluji…"
-                    : repeat.name === "result"
+                    : repeat.name === "result" || repeat.name === "micError"
                       ? "Zkusit znovu"
                       : "Řekni to znovu, správně"}
               </button>
@@ -700,6 +726,7 @@ function FeedbackView(props: {
           </div>
         )}
         {dispute.state === "error" && <p className="text-xs text-bad">{dispute.message}</p>}
+        {excludeError && <p className="text-xs text-bad">{excludeError}</p>}
         <span className="hidden flex-1 sm:block" />
         <button
           type="button"

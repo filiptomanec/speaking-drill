@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as grade } from "@/app/api/attempts/[id]/grade/route";
 import { POST as attempts } from "@/app/api/attempts/route";
-import { DAILY_GRADE_LIMIT, ON_TIME } from "@/lib/config";
+import { DAILY_GRADE_LIMIT, MAX_RESPONSE_CHARS, ON_TIME } from "@/lib/config";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import { attempt, call, db, fastTyping, items, LONG_ANSWER, newSession, progress, schema, slowTyping } from "./helpers";
 
@@ -66,6 +66,24 @@ describe("POST /api/attempts – text", () => {
     expect((await progress(item.id))?.due_at).toBeInstanceOf(Date);
   });
 
+  it("rejects an over-long answer and an unknown input mode before anything is stored (regression: no limit)", async () => {
+    const s = await newSession();
+    const [item] = await items("translation");
+    const before = (await db.select().from(schema.attempts)).length;
+    const long = await call(attempts, {
+      body: { sessionId: s.id, itemId: item.id, inputMode: "text", responseText: "a".repeat(MAX_RESPONSE_CHARS + 1), typing: fastTyping },
+    });
+    expect(long.status).toBe(400);
+    expect(long.json.error).toMatch(/příliš dlouhá/);
+    const mode = await call(attempts, { body: { sessionId: s.id, itemId: item.id, inputMode: "fax", responseText: LONG_ANSWER, typing: fastTyping } });
+    expect(mode.status).toBe(400);
+    expect((await db.select().from(schema.attempts)).length).toBe(before);
+    const ok = await call(attempts, {
+      body: { sessionId: s.id, itemId: item.id, inputMode: "text", responseText: "a ".repeat(MAX_RESPONSE_CHARS / 2), typing: fastTyping },
+    });
+    expect(ok.status).toBe(200);
+  });
+
   it("400 without typing data, 404 for an unknown item", async () => {
     const s = await newSession();
     const [item] = await items();
@@ -123,6 +141,16 @@ describe("grading failures and limits", () => {
     expect(g.json).toMatchObject({ passed: true, onTime: true, gradingError: null });
     const row = await attempt(r.json.attemptId as string);
     expect(row).toMatchObject({ passed: true, grading_error: null, grader_model: "fake" });
+  });
+
+  it("/grade refuses an attempt that is already graded (regression: a second paid grading)", async () => {
+    const s = await newSession();
+    const [, item] = await items("translation");
+    const r = await call(attempts, { body: { sessionId: s.id, itemId: item.id, inputMode: "text", responseText: LONG_ANSWER, typing: fastTyping } });
+    expect(r.json.grade).toBeTruthy();
+    const g = await call(grade, { params: { id: r.json.attemptId as string } });
+    expect(g.status).toBe(409);
+    expect(g.json.error).toBe("Pokus už je ohodnocený.");
   });
 
   it("/grade 404 for an unknown attempt", async () => {

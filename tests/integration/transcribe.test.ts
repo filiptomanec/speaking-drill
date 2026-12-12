@@ -1,9 +1,10 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { POST as transcribe } from "@/app/api/transcribe/route";
-import { KEYTERMS } from "@/lib/config";
+import { DAILY_TRANSCRIBE_LIMIT, KEYTERMS } from "@/lib/config";
 import { DeepgramTranscriber } from "@/lib/transcription/deepgram";
 import { FAKE_TRANSCRIPT } from "@/lib/transcription/fake";
-import { call } from "./helpers";
+import { call, db, schema } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,6 +21,33 @@ describe("POST /api/transcribe", () => {
     expect(r.status).toBe(200);
     expect(r.json.text).toBe(FAKE_TRANSCRIPT);
     expect((r.json.words as unknown as unknown[]).length).toBe(FAKE_TRANSCRIPT.split(" ").length);
+  });
+});
+
+describe("daily transcription cap (regression: Deepgram had no daily limit)", () => {
+  it(`counts every transcription and answers 429 after ${DAILY_TRANSCRIBE_LIMIT} today`, async () => {
+    const audio = () => ({ raw: new Uint8Array(5000), headers: { "content-type": "audio/webm" } });
+    await db.delete(schema.apiUsage);
+    expect((await call(transcribe, audio())).status).toBe(200);
+    const today = new Date().toISOString().slice(0, 10);
+    const [row] = await db.select().from(schema.apiUsage);
+    expect(row).toMatchObject({ day: today, kind: "transcribe", n: 1 });
+
+    // Yesterday's usage does not count towards today.
+    await db.insert(schema.apiUsage).values({ day: "2000-01-01", kind: "transcribe", n: 10_000 });
+    await db.update(schema.apiUsage).set({ n: DAILY_TRANSCRIBE_LIMIT - 1 }).where(eq(schema.apiUsage.day, today));
+    expect((await call(transcribe, audio())).status).toBe(200);
+    const over = await call(transcribe, audio());
+    expect(over.status).toBe(429);
+    expect(over.json.error).toMatch(/Denní limit přepisů/);
+  });
+
+  it("rejected recordings and signed-out calls do not use up the cap", async () => {
+    const usage = async () => JSON.stringify(await db.select().from(schema.apiUsage));
+    const before = await usage();
+    expect((await call(transcribe, { raw: new Uint8Array(100), headers: { "content-type": "audio/webm" } })).status).toBe(400);
+    expect((await call(transcribe, { raw: new Uint8Array(5000), cookie: null })).status).toBe(401);
+    expect(await usage()).toBe(before);
   });
 });
 

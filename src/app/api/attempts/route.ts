@@ -2,6 +2,7 @@ import { and, count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db, schema } from "@/db";
 import { errorResponse, HttpError, requireOwner } from "@/lib/auth";
+import { MAX_RESPONSE_CHARS } from "@/lib/config";
 import { isOnTime, referenceWordCount, speechMetrics, typingMetrics } from "@/lib/metrics";
 import { assertGradeBudget, loadItem } from "@/lib/server/db";
 import { gradeStoredAttempt } from "@/lib/server/grading";
@@ -14,6 +15,12 @@ export async function POST(req: Request) {
     await requireOwner(req);
     const body = (await req.json()) as SubmitAttemptBody;
     if (!body.sessionId || !body.itemId) throw new HttpError(400, "missing ids");
+    if (body.inputMode !== "voice" && body.inputMode !== "text") throw new HttpError(400, "bad inputMode");
+    if (body.responseText != null && typeof body.responseText !== "string") throw new HttpError(400, "bad responseText");
+    if ((body.responseText ?? "").length > MAX_RESPONSE_CHARS) {
+      throw new HttpError(400, `Odpověď je příliš dlouhá (max. ${MAX_RESPONSE_CHARS} znaků).`);
+    }
+    if (body.words != null && (!Array.isArray(body.words) || body.words.length > 2000)) throw new HttpError(400, "bad words");
     await assertGradeBudget();
 
     const item = await loadItem(body.itemId);

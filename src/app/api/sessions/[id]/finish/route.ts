@@ -27,8 +27,9 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/sessions/[i
     const valid = attempts.filter((x) => !x.excluded && x.passed !== null);
     const passed = valid.filter((x) => x.passed);
     const passedOnTime = passed.filter((x) => x.on_time);
+    // Speed only from passed answers to new items, as in the weekly stats.
     const nums = (k: "first_word_latency_ms" | "words_per_minute" | "ms_per_reference_word") =>
-      passed.map((x) => Number(x[k])).filter((v) => Number.isFinite(v) && v > 0);
+      passed.filter((x) => x.is_new_item).map((x) => Number(x[k])).filter((v) => Number.isFinite(v) && v > 0);
     const summary = {
       attempts: valid.length,
       excluded: attempts.length - valid.length,

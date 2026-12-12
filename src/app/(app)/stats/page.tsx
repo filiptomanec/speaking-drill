@@ -76,7 +76,7 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
           value={formatSeconds(cur.latencyMedian)}
           n={cur.latencyN}
           prev={prev.latencyN ? formatSeconds(prev.latencyMedian) : null}
-          hint="medián, jen splněné"
+          hint="medián, splněné nové věty"
         />
         <Tile
           label="Čas na slovo · překlad"
@@ -91,7 +91,7 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
             value={cur.wpmMedian != null ? `${Math.round(cur.wpmMedian)} sl./min` : "–"}
             n={cur.wpmN}
             prev={prev.wpmN && prev.wpmMedian != null ? `${Math.round(prev.wpmMedian)} sl./min` : null}
-            hint="medián, jen splněné"
+            hint="medián, splněné nové věty"
           />
         ) : (
           <div />

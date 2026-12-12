@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
 import { type InputMode, type Mode, SESSION_MINUTES } from "@/lib/config";
 import type { Item } from "@/lib/types";
 import { Drill } from "./drill";
@@ -50,7 +50,18 @@ function formatLeft(ms: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-export function Trainer({ aside, dueByMode }: { aside?: ReactNode; dueByMode?: Partial<Record<Mode, number>> }) {
+type DueByMode = Partial<Record<Mode, number>>;
+
+export function Trainer({
+  aside,
+  dueByMode,
+  duePromise,
+}: {
+  aside?: ReactNode;
+  dueByMode?: DueByMode;
+  /** Streams in from the server; the trainer renders (and works) before it resolves. */
+  duePromise?: Promise<DueByMode>;
+}) {
   const router = useRouter();
   const recorder = useRecorder();
   const [prefs, setPrefs] = useState<Prefs>({ minutes: 10, mode: "translation", inputMode: "voice" });
@@ -133,10 +144,13 @@ export function Trainer({ aside, dueByMode }: { aside?: ReactNode; dueByMode?: P
     recorder.release();
     try {
       const res = await fetch(`/api/sessions/${running.sessionId}/finish`, { method: "POST" });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `Chyba ${res.status}`);
       setSummary({ ...(json as SessionSummary), mode: running.mode, inputMode: running.inputMode });
-    } catch {
+    } catch (e) {
+      // Back to the start screen with the reason; the answers themselves are already saved.
       setSummary(null);
+      setError(`Shrnutí se nepovedlo načíst (${e instanceof Error ? e.message : String(e)}). Odpovědi jsou uložené.`);
     } finally {
       setRunning(null);
       setFinishing(false);
@@ -197,8 +211,6 @@ export function Trainer({ aside, dueByMode }: { aside?: ReactNode; dueByMode?: P
       </Overlay>
     );
   }
-
-  const due = dueByMode?.[prefs.mode] ?? 0;
 
   return (
     <div className="flex flex-1 flex-col gap-10 pt-10 sm:flex-row sm:gap-20 sm:pt-16">
@@ -282,7 +294,13 @@ export function Trainer({ aside, dueByMode }: { aside?: ReactNode; dueByMode?: P
             {starting ? "Připravuji…" : `Začít ${MINUTE_WORD[prefs.minutes]}`}
           </button>
           <p className="mt-3 text-center text-[13px] text-muted sm:text-left">
-            {due > 0 ? `Vrátí se ${due} ${due === 1 ? "věta" : due < 5 ? "věty" : "vět"} z minula · ` : ""}
+            {duePromise ? (
+              <Suspense fallback={null}>
+                <DueFromPromise promise={duePromise} mode={prefs.mode} />
+              </Suspense>
+            ) : (
+              <DueNote due={dueByMode?.[prefs.mode] ?? 0} />
+            )}
             {prefs.inputMode === "voice" ? (
               <button type="button" onClick={() => update({ inputMode: "text" })} className="underline underline-offset-4">
                 Raději napíšu
@@ -298,6 +316,15 @@ export function Trainer({ aside, dueByMode }: { aside?: ReactNode; dueByMode?: P
       {aside && <aside className="hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
     </div>
   );
+}
+
+function DueFromPromise({ promise, mode }: { promise: Promise<DueByMode>; mode: Mode }) {
+  return <DueNote due={use(promise)[mode] ?? 0} />;
+}
+
+function DueNote({ due }: { due: number }) {
+  if (due <= 0) return null;
+  return <>{`Vrátí se ${due} ${due === 1 ? "věta" : due < 5 ? "věty" : "vět"} z minula · `}</>;
 }
 
 /** The server sends a few spare items beyond what fits in the time; the bar shows the planned count. */

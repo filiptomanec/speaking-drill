@@ -24,11 +24,15 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[i
         grade: a.grade,
         passed: a.passed,
         metrics: a.metrics,
+        disputed: a.disputed,
       })
       .from(a)
       .where(eq(a.id, id))
       .limit(1);
     if (!row) throw new HttpError(404, "attempt not found");
+    // One second opinion per attempt, and only of an existing grade (each is a paid call).
+    if (!row.grade) throw new HttpError(409, "Pokus zatím nemá hodnocení.");
+    if (row.disputed) throw new HttpError(409, "Druhý názor už byl vyžádaný.");
     const item = await loadItem(row.item_id);
     const out = await getGrader("dispute").grade(
       { item, responseText: row.response_text, inputMode: row.input_mode },

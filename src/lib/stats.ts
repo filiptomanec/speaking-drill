@@ -114,7 +114,9 @@ export function weeklyStats(attempts: StatAttempt[], inputMode: "voice" | "text"
       return t >= start && t < end;
     });
     const fresh = inWeek.filter((a) => a.is_new_item);
-    const passed = inWeek.filter((a) => a.passed);
+    // Speed: passed answers to new items only. A review of a seen item (reference already
+    // known) would make the trend look faster than the user really is.
+    const passed = fresh.filter((a) => a.passed);
     const lat = passed
       .filter((a) => a.mode === "quick_answer")
       .map((a) => a.first_word_latency_ms)

@@ -1,11 +1,11 @@
 import "server-only";
-import { and, asc, count, eq, gte, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, gte, isNotNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { HttpError } from "@/lib/auth";
-import { DAILY_GRADE_LIMIT } from "@/lib/config";
+import { DAILY_GRADE_LIMIT, DAILY_TRANSCRIBE_LIMIT } from "@/lib/config";
 import type { Item } from "@/lib/types";
 
-const { items, attempts, disputes, itemProgress } = schema;
+const { items, attempts, disputes, itemProgress, apiUsage } = schema;
 
 /** Columns the app needs from an item (matches the `Item` type). */
 export const itemColumns = {
@@ -50,6 +50,23 @@ export async function assertGradeBudget() {
     throw new HttpError(429, `Denní limit hodnocení (${DAILY_GRADE_LIMIT}) je vyčerpaný.`);
   }
   return used;
+}
+
+/**
+ * Counts one transcription for today (UTC) and throws 429 once the daily cap is passed.
+ * The increment is a single upsert, so parallel requests cannot slip past the cap.
+ */
+export async function consumeTranscribeBudget() {
+  const day = startOfTodayUtc().toISOString().slice(0, 10);
+  const [row] = await db
+    .insert(apiUsage)
+    .values({ day, kind: "transcribe", n: 1 })
+    .onConflictDoUpdate({ target: [apiUsage.day, apiUsage.kind], set: { n: sql`${apiUsage.n} + 1` } })
+    .returning({ n: apiUsage.n });
+  if (row.n > DAILY_TRANSCRIBE_LIMIT) {
+    throw new HttpError(429, `Denní limit přepisů nahrávek (${DAILY_TRANSCRIBE_LIMIT}) je vyčerpaný.`);
+  }
+  return row.n;
 }
 
 /** Rebuilds the review-queue row of one item from its non-excluded, graded attempts. */

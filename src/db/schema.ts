@@ -2,11 +2,13 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   doublePrecision,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -166,4 +168,15 @@ export const authFailures = pgTable(
     created_at: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("auth_failures_ip_created_idx").on(t.ip, t.created_at)],
+);
+
+/** Paid calls without their own stored row (transcriptions), counted per UTC day for the daily cap. */
+export const apiUsage = pgTable(
+  "api_usage",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind").notNull(),
+    n: integer("n").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.kind] })],
 );

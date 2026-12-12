@@ -105,7 +105,7 @@ pnpm lint
 
 - `GRADER=mock` v `.env.local` zapne falešného hodnotitele a přepis, aby šlo zkoušet UI bez klíčů. Na Vercelu a pod `NODE_ENV=production` se ignoruje.
 - Modely a verze promptů jsou v `src/lib/config.ts`. U každého pokusu se ukládá model, verze promptu i surová odpověď.
-- Denní limit hodnocení je 300 (`DAILY_GRADE_LIMIT`).
+- Denní limit hodnocení je 300 (`DAILY_GRADE_LIMIT`), denní limit přepisů nahrávek 600 (`DAILY_TRANSCRIBE_LIMIT`). Obojí počítá od půlnoci UTC.
 - Přihlášení:
   - httpOnly cookie podepsaná HMAC na 180 dní, ověřuje ji `src/proxy.ts` i každá API routa.
   - Po 5 špatných pokusech z jedné IP adresy za 15 minut se přihlášení z ní na chvíli zablokuje. Pojistka pro všechny adresy dohromady je 200 pokusů.

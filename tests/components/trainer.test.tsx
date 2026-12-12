@@ -87,3 +87,53 @@ describe("session time", () => {
     expect(calls.map((c) => c.url)).toEqual(["/api/sessions", "/api/attempts", "/api/sessions/s1/finish"]);
   });
 });
+
+describe("ending a session", () => {
+  it("a failed summary request says so on the start screen (regression: blank or silently lost)", async () => {
+    localStorage.setItem("drill-prefs-v1", JSON.stringify({ minutes: 5, mode: "translation", inputMode: "text" }));
+    mockFetch({
+      "/api/sessions": () => ({ sessionId: "s1", items: [item()], dueCount: 0 }),
+      "/api/sessions/s1/finish": () => Response.json({ error: "db down" }, { status: 500 }),
+    });
+    render(<Trainer />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Začít pětiminutovku" }));
+    await user.click(await screen.findByRole("button", { name: "Ukončit" }));
+    expect(await screen.findByText(/Shrnutí se nepovedlo načíst \(db down\)\. Odpovědi jsou uložené\./)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeInTheDocument();
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+  });
+});
+
+describe("home data streaming in (regression: choices lost when the data arrived)", () => {
+  it("choices made before the due count arrives survive its arrival", async () => {
+    const due = deferred<Partial<Record<"translation" | "quick_answer", number>>>();
+    // A component that suspends needs an awaited act (React's rule for use() in tests).
+    await act(async () => {
+      render(<Trainer duePromise={due.promise} />);
+    });
+    // Clicks inside an awaited act too: userEvent's own wrapper leaves React's retry of
+    // the suspended part outside act, where it never flushes in jsdom.
+    await act(async () => screen.getByRole("radio", { name: "5 min" }).click());
+    expect(screen.getByRole("button", { name: "Začít pětiminutovku" })).toBeInTheDocument();
+
+    await act(async () => due.resolve({ translation: 3 }));
+    expect(await screen.findByText(/Vrátí se 3 věty z minula/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "5 min" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "Začít pětiminutovku" })).toBeInTheDocument();
+  });
+
+  it("the home page renders the trainer directly, not as a Suspense fallback that gets replaced", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/server/stats-data", () => ({
+      loadHomeData: () => new Promise(() => {}),
+      loadStatAttempts: () => new Promise(() => {}),
+    }));
+    const { default: HomePage } = await import("@/app/(app)/page");
+    const { Trainer: FreshTrainer } = await import("@/components/trainer/trainer");
+    const el = HomePage();
+    expect(el.type).toBe(FreshTrainer);
+    expect(el.props.duePromise).toBeInstanceOf(Promise);
+    vi.doUnmock("@/lib/server/stats-data");
+  });
+});

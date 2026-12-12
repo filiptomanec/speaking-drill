@@ -53,6 +53,20 @@ describe("Nesouhlasím (dispute)", () => {
     expect(topErrors(stats, new Date(0)).errors).toEqual([]);
   });
 
+  it("one second opinion per attempt, and only of a graded one (regression: each repeat was another paid call)", async () => {
+    const s = await newSession();
+    const [, , , , , , , , , item] = await items("translation");
+    const id = await submit(s.id, item.id, "no idea");
+    expect((await call(dispute, { params: { id } })).status).toBe(200);
+    const again = await call(dispute, { params: { id } });
+    expect(again.status).toBe(409);
+    expect(again.json.error).toBe("Druhý názor už byl vyžádaný.");
+    expect((await db.select().from(schema.disputes).where(eq(schema.disputes.attempt_id, id))).length).toBe(1);
+
+    const failed = await submit(s.id, item.id, `${LONG_ANSWER} [fail]`);
+    expect((await call(dispute, { params: { id: failed } })).status).toBe(409);
+  });
+
   it("an upheld fast answer becomes on time; the item leaves the queue", async () => {
     const s = await newSession();
     const [, item] = await items("translation");
@@ -96,6 +110,14 @@ describe("Řekni to znovu (repeat)", () => {
     expect(bad.json.passed).toBe(false);
     expect((await call(repeat, { params: { id }, body: { text: 1 } })).status).toBe(400);
   });
+
+  it("404 for an unknown attempt (regression: answered 200 and stored nothing)", async () => {
+    const r = await call(repeat, {
+      params: { id: "00000000-0000-4000-8000-000000000000" },
+      body: { text: "we will not make it", target: "We will not make it." },
+    });
+    expect(r.status).toBe(404);
+  });
 });
 
 describe("POST /api/sessions/[id]/finish", () => {
@@ -118,10 +140,20 @@ describe("POST /api/sessions/[id]/finish", () => {
     expect(row.summary).toMatchObject({ attempts: 3 });
   });
 
+  it("speed medians use new items only: a review of a seen item does not count (regression)", async () => {
+    const s = await newSession();
+    const list = await items("translation");
+    // list[4] was answered in the session above, so this is a review; fast on purpose.
+    await submit(s.id, list[4].id, LONG_ANSWER, { ...fastTyping, firstKeyMs: 100 });
+    await submit(s.id, list[8].id, LONG_ANSWER, fastTyping); // new item
+    const r = await call(finish, { params: { id: s.id } });
+    expect(r.json).toMatchObject({ attempts: 2, newItems: 1, latencyN: 1, medianLatencyMs: fastTyping.firstKeyMs });
+  });
+
   it("the home page sees the finished session and the review queue", async () => {
     const home = await loadHomeData();
     expect(home.itemCount).toBe(20);
-    expect(home.lastSession?.summary).toMatchObject({ attempts: 3 });
+    expect(home.lastSession?.summary).toMatchObject({ attempts: 2 });
     expect(home.dueByMode.translation).toBeGreaterThan(0);
   });
 });

@@ -36,12 +36,14 @@ export function Summary({ summary: s, onClose, onAgain }: { summary: SessionSumm
   return (
     <div className="pt-safe mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-7 pb-10 sm:px-14 sm:pt-12">
       <p className="cap mt-8">Hotovo · {s.mode === "translation" ? "Bleskový překlad" : "Rychlá odpověď"} · {text ? "psaní" : "mluvení"}</p>
+      {/* The headline counts new items only, like the main stat; reviews would flatter it. */}
       <h1 className="mt-2 font-serif text-[40px] leading-tight sm:text-[52px]">
-        {s.passedOnTime} z {s.attempts} správně a včas
+        {s.newItems > 0 ? `${s.newPassedOnTime} z ${s.newItems}` : `${s.passedOnTime} z ${s.attempts}`} správně a včas
       </h1>
       <p className="mt-2 text-sm text-muted">
-        Splněno {s.passed} z {s.attempts}
-        {s.newItems > 0 && ` · nové věty: ${s.newPassedOnTime} z ${s.newItems} správně a včas`}
+        {s.newItems > 0 ? "Nové věty" : "Jen opakování"}
+        {` · splněno ${s.passed} z ${s.attempts}`}
+        {s.newItems > 0 && s.newItems < s.attempts && ` · všechny pokusy: ${s.passedOnTime} z ${s.attempts} správně a včas`}
         {s.excluded > 0 && ` · vyřazeno ${s.excluded}`}
       </p>
 
@@ -63,7 +65,7 @@ export function Summary({ summary: s, onClose, onAgain }: { summary: SessionSumm
           <Stat label="Tempo · medián" value={s.medianWpm != null ? `${Math.round(s.medianWpm)} sl./min` : "–"} n={s.wpmN} />
         )}
       </div>
-      <p className="mt-3 text-xs text-muted">Rychlost se počítá jen u splněných odpovědí.</p>
+      <p className="mt-3 text-xs text-muted">Rychlost se počítá jen u splněných odpovědí na nové věty.</p>
 
       {s.toReview.length > 0 && (
         <div className="mt-10">

@@ -41,7 +41,8 @@ describe("typing", () => {
     renderDrill();
     const box = screen.getByLabelText("Tvoje odpověď anglicky");
 
-    fireEvent.paste(box, { clipboardData: { getData: () => "pasted" } });
+    // fireEvent returns false when the handler cancelled the event: the browser won't paste.
+    expect(fireEvent.paste(box, { clipboardData: { getData: () => "pasted" } })).toBe(false);
     expect(screen.getByText("Vkládání je vypnuté – piš to sám.")).toBeInTheDocument();
     expect(box).toHaveValue("");
 
@@ -131,7 +132,132 @@ describe("feedback step", () => {
   });
 });
 
+describe("after Nesouhlasím (regression: the old verdict kept driving the screen)", () => {
+  const noticeable = grade({
+    errors: [{ span: "won't", category: "tense", severity: "noticeable", correction: "will not", explanation_cs: "x" }],
+  });
+
+  it("a second opinion that passes lifts the mandatory repeat", async () => {
+    mockFetch({
+      "/api/attempts": () => result({ grade: grade({ ...noticeable, meaning: "partial" }), passed: false, onTime: false }),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning_note_cs: "Druhý názor: v pořádku." }), passed: true, onTime: true }),
+    });
+    renderDrill();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
+    expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
+    expect(await screen.findByText("Druhý názor: v pořádku.")).toBeInTheDocument();
+    expect(screen.getByText("Splněno")).toBeInTheDocument();
+    expect(screen.getByText("Zopakuj si to nahlas (nepovinné)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+  });
+
+  it("shows the second opinion's on-time verdict", async () => {
+    mockFetch({
+      "/api/attempts": () => result({ passed: true, onTime: true }),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ meaning: "minor_shift" }), passed: true, onTime: false }),
+    });
+    renderDrill();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Nesouhlasím" }));
+    expect(await screen.findByText("Posouzeno znovu")).toBeInTheDocument();
+    expect(screen.getByText("ale pomalu")).toBeInTheDocument();
+  });
+
+  it("a second opinion that fails makes the repeat mandatory", async () => {
+    mockFetch({
+      "/api/attempts": () => result(),
+      "/api/attempts/att-1/dispute": () => ({ grade: grade({ ...noticeable, meaning: "partial" }), passed: false, onTime: false }),
+    });
+    renderDrill();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
+    expect(await screen.findByRole("button", { name: "Další věta →" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
+    expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
+    expect(screen.getByText("Teď to řekni správně")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+  });
+
+  it("a refused retry of the grading (e.g. daily cap) is shown, not swallowed", async () => {
+    mockFetch({
+      "/api/attempts": () => result({ grade: null, passed: null, onTime: null, gradingError: "Hodnotitel selhal" }),
+      "/api/attempts/att-1/grade": () => Response.json({ error: "Denní limit hodnocení (300) je vyčerpaný." }, { status: 429 }),
+    });
+    renderDrill();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Zkusit ohodnotit znovu" }));
+    expect(await screen.findByText(/Denní limit hodnocení/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Zkusit ohodnotit znovu" })).toBeEnabled();
+  });
+});
+
 describe("voice", () => {
+  it("while the question is read out, the button skips the reading and recording starts (regression: it did nothing)", async () => {
+    const spoken: { onend: (() => void) | null; onerror: (() => void) | null }[] = [];
+    vi.stubGlobal(
+      "SpeechSynthesisUtterance",
+      class {
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(public text: string) {}
+      },
+    );
+    vi.stubGlobal("speechSynthesis", {
+      getVoices: () => [],
+      speak: (u: (typeof spoken)[number]) => spoken.push(u),
+      cancel: () => spoken.forEach((u) => u.onerror?.()), // browsers end a cancelled utterance with an error
+    });
+    mockFetch({});
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder, item: item({ mode: "quick_answer", prompt: "What did you work on yesterday?" }) });
+    expect(await screen.findByText("Poslouchej otázku…")).toBeInTheDocument();
+    expect(recorder.start).not.toHaveBeenCalled();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Přeskočit čtení otázky" }));
+    await waitFor(() => expect(recorder.start).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: "Ukončit nahrávání" })).toBeInTheDocument();
+  });
+
+  it("a microphone that fails on the repeat says so and lets you go on (regression: stuck)", async () => {
+    mockFetch({
+      "/api/transcribe": () => ({ text: "we will not make it", words: [{ word: "we", start: 0.5, end: 0.7, confidence: 1 }] }),
+      "/api/attempts": () =>
+        result({ grade: grade({ errors: [{ span: "x", category: "other", severity: "noticeable", correction: "y", explanation_cs: "" }] }) }),
+    });
+    const recorder = fakeRecorder();
+    renderDrill({ inputMode: "voice", recorder });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    const next = await screen.findByRole("button", { name: "Další věta →" });
+    expect(next).toBeDisabled();
+
+    recorder.start.mockRejectedValueOnce(new Error("NotAllowedError"));
+    await user.click(screen.getByRole("button", { name: "Řekni to znovu, správně" }));
+    expect(await screen.findByText(/Mikrofon se nepodařilo spustit/)).toBeInTheDocument();
+    expect(next).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument();
+  });
+
+  it("a failed Tohle jsem neřekl shows an error and keeps the attempt (regression: silently marked excluded)", async () => {
+    mockFetch({
+      "/api/transcribe": () => ({ text: "something", words: [{ word: "something", start: 0.5, end: 0.7, confidence: 1 }] }),
+      "/api/attempts": () => result(),
+      "/api/attempts/att-1/exclude": () => Response.json({ error: "db down" }, { status: 500 }),
+    });
+    renderDrill({ inputMode: "voice" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await user.click(await screen.findByRole("button", { name: "Tohle jsem neřekl" }));
+    expect(await screen.findByText(/Vyřazení se nepovedlo: db down/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pokus je vyřazený ze statistik/)).not.toBeInTheDocument();
+  });
+
   it("stops a forgotten recording after the limit and says so", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     mockFetch({

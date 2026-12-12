@@ -133,13 +133,22 @@ describe("Summary", () => {
   it("shows the score, sample sizes and what comes back", () => {
     const again = () => {};
     render(<Summary summary={s} onAgain={again} onClose={again} />);
-    expect(screen.getByRole("heading", { name: "3 z 5 správně a včas" })).toBeInTheDocument();
-    expect(screen.getByText(/Splněno 4 z 5 · nové věty: 2 z 4 správně a včas · vyřazeno 1/)).toBeInTheDocument();
+    // Headline: new items only (like the main stat); all attempts are in the line below.
+    expect(screen.getByRole("heading", { name: "2 z 4 správně a včas" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Nové věty · splněno 4 z 5 · všechny pokusy: 3 z 5 správně a včas · vyřazeno 1"),
+    ).toBeInTheDocument();
     expect(screen.getByText("0,9 s")).toBeInTheDocument(); // time per word
     expect(screen.getByText("112 sl./min")).toBeInTheDocument();
     expect(screen.getAllByText("n = 4")).toHaveLength(2);
     expect(screen.getByText("Vrátí se příště (2)")).toBeInTheDocument();
     expect(screen.getByText("pomalu")).toBeInTheDocument();
+  });
+
+  it("a session of reviews only says so in the headline", () => {
+    render(<Summary summary={{ ...s, newItems: 0, newPassedOnTime: 0, excluded: 0 }} onAgain={() => {}} onClose={() => {}} />);
+    expect(screen.getByRole("heading", { name: "3 z 5 správně a včas" })).toBeInTheDocument();
+    expect(screen.getByText("Jen opakování · splněno 4 z 5")).toBeInTheDocument();
   });
 
   it("text sessions show no tempo; buttons call back", () => {

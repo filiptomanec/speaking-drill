@@ -15,11 +15,20 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[i
     await requireOwner(req);
     const a = schema.attempts;
     const [row] = await db
-      .select({ id: a.id, item_id: a.item_id, input_mode: a.input_mode, response_text: a.response_text, metrics: a.metrics })
+      .select({
+        id: a.id,
+        item_id: a.item_id,
+        input_mode: a.input_mode,
+        response_text: a.response_text,
+        metrics: a.metrics,
+        grade: a.grade,
+      })
       .from(a)
       .where(eq(a.id, id))
       .limit(1);
     if (!row || !row.metrics) throw new HttpError(404, "attempt not found");
+    // Only a failed grading is retried; a graded attempt would be paid for twice.
+    if (row.grade) throw new HttpError(409, "Pokus už je ohodnocený.");
     const item = await loadItem(row.item_id);
     const graded = await gradeStoredAttempt({
       attemptId: row.id,

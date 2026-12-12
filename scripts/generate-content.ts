@@ -79,8 +79,8 @@ async function main() {
         continue;
       }
       const msg = result.result.message;
-      if (msg.stop_reason === "refusal") {
-        console.warn(`  ${result.custom_id}: refusal`);
+      if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") {
+        console.warn(`  ${result.custom_id}: ${msg.stop_reason}`);
         continue;
       }
       const text = msg.content.find((b) => b.type === "text");

@@ -4,6 +4,22 @@ import { PASSWORD } from "./helpers";
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
+  test("pages and API answers carry the security headers (regression: none were set)", async ({ request }) => {
+    const responses = [
+      await request.get("/login"),
+      await request.get("/", { maxRedirects: 0 }),
+      await request.post("/api/sessions", { data: {} }),
+    ];
+    for (const res of responses) {
+      const h = res.headers();
+      expect(h["x-frame-options"], res.url()).toBe("DENY");
+      expect(h["content-security-policy"]).toContain("frame-ancestors 'none'");
+      expect(h["x-content-type-options"]).toBe("nosniff");
+      expect(h["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+      expect(h["permissions-policy"]).toContain("microphone=(self)");
+    }
+  });
+
   test("pages redirect to the login, the API answers 401", async ({ page, request }) => {
     for (const path of ["/", "/stats"]) {
       await page.goto(path);

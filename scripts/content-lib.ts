@@ -130,7 +130,9 @@ export function toItemRow(cell: Cell, item: GeneratedItem, model: string) {
 export function requestParams(cell: Cell, recent: string[], model: string) {
   return {
     model,
-    max_tokens: 4000,
+    // Opus 5.5 always thinks (effort medium); the budget covers thinking + the JSON, or the
+    // output is cut off mid-object (stop_reason "max_tokens").
+    max_tokens: 16000,
     system: [{ type: "text" as const, text: SYSTEM, cache_control: { type: "ephemeral" as const } }],
     messages: [{ role: "user" as const, content: userPrompt(cell, recent) }],
     output_config: { effort: "medium" as const, format: { type: format.type, schema: format.schema } },

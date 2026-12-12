@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Cell, drawCells, ItemSchema, SYSTEM, toItemRow, userPrompt } from "../../scripts/content-lib";
+import { type Cell, drawCells, ItemSchema, requestParams, SYSTEM, toItemRow, userPrompt } from "../../scripts/content-lib";
 import { FUNCTIONS, SITUATIONS } from "../../scripts/content-profile";
 import { CONTENT_PROMPT_VERSION } from "@/lib/config";
 
@@ -51,6 +51,11 @@ describe("prompts", () => {
     expect(p).toContain("Level: 2");
     expect(p).toContain("- Already used one.");
     expect(userPrompt(cell, [])).toContain("Avoid: (nothing yet)");
+  });
+
+  it("leaves room for the model's thinking before the JSON (regression: 4 000 tokens could cut items off)", () => {
+    const cell = drawCells(1, new Map(), rng(3))[0];
+    expect(requestParams(cell, [], "claude-opus-5-5").max_tokens).toBeGreaterThanOrEqual(16000);
   });
 
   it("the system prompt forbids real company names", () => {

@@ -14,6 +14,12 @@ export const CONTENT_PROMPT_VERSION = "content-v1";
 /** Safety net against a runaway loop: max gradings (incl. disputes) per day. */
 export const DAILY_GRADE_LIMIT = Number(process.env.DAILY_GRADE_LIMIT ?? 300);
 
+/** Longest answer the API accepts (a 90 s recording is well under 2 000 characters). */
+export const MAX_RESPONSE_CHARS = 3000;
+
+/** Same safety net for Deepgram: transcriptions (answers and repeats) per UTC day. */
+export const DAILY_TRANSCRIBE_LIMIT = Number(process.env.DAILY_TRANSCRIBE_LIMIT ?? 600);
+
 /** Gap between two words counted as a pause (raw word timings are stored). */
 export const PAUSE_THRESHOLD_MS = 700;
 
