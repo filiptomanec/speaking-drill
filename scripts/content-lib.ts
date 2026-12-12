@@ -125,6 +125,9 @@ export function drawCells(n: number, usedKeys: Map<string, number>, random: () =
   return cells;
 }
 
+/** The context is shown in italics under the question on a phone. */
+export const MAX_QUICK_CONTEXT = 140;
+
 export const SYSTEM = `You write practice items for a personal English speaking-drill app.
 
 ${DOMAIN_PROFILE}
@@ -152,7 +155,8 @@ Exercise type "translation":
 Exercise type "quick_answer":
 - "prompt": what the other person says to him, in direct speech, in English, with ONE question (at most one question mark). For example "Can you see my screen?" – not a description of a scenario such as "How would you respond if…", "What would you say…", "Imagine…" or "Suppose…". In a job interview use the kinds of questions interviewers really ask ("Tell me a bit about yourself.", "Why are you looking for a new job?", "Tell me about a time you disagreed with a colleague."), not hypothetical scenarios.
 - He sees only the question and the context line, nothing else. A short, direct answer to the question must count as a full answer. So if the item trains a particular move (refusing with a reason, disagreeing, checking what something means, offering an alternative), the question itself must ask for it, or the context must say his position in one short sentence after a dash or a full stop, e.g. "Kolega chce mergnout opravu bez testů. Nesouhlasíš – řekni proč." or "Manažer se ptá na termín. Nejdřív si ujasni, co znamená „hotové“." Never write example answers that rely on an intention the learner cannot see.
-- "context": one short Czech line saying who is speaking and where, plus his position when the item needs one (see above).
+- If the question points at a particular situation he cannot see (this task, the bug, my PR, this screen, the build, what he did yesterday, what he is doing right now, whether a plan is realistic), the context must also give 2–3 facts of that situation as short Czech notes, so that he knows what to answer, e.g. "Refinement, ptá se product owner. Úkol: UI, napojení na API a testy. Backend ještě není hotový." Write the facts as notes, not as a ready sentence to translate, and do not hint the English wording. Both example answers use these facts and add nothing that contradicts them. Questions about his own experience, opinion or general knowledge (a job interview, small talk, "How do you usually…") need no facts.
+- "context": in Czech, who is speaking and where, plus the facts and his position when the item needs them (see above). At most two short sentences and ${MAX_QUICK_CONTEXT} characters, because it is shown under the question on a phone.
 - "meaning_units": 2–3 optional ideas for a richer answer, each {type: "point", value} in English. They are suggestions, not requirements.
 - "reference_answers": exactly 2 example answers in the first person, made of short spoken sentences and plausible for his profile. Each one starts with a direct answer to the question (yes / no / a time / a choice) and only then adds a reason or a detail. The first one is short: one or two sentences.
 
@@ -242,6 +246,12 @@ const CLOSED_QUESTION = /^(hey,?\s+|so,?\s+)?(can|could|would|will|should|shall|
 /** A context line with a second part that states his position: "… . Nesouhlasíš." or "… – nechceš." */
 const STANCE_CUE = /[.!]\s+\S|\s[–-]\s\S/;
 
+/** A question about a scene he cannot see: "this task", "my PR", "the build", "What happened?", "Is that realistic?" */
+const SCENE_REFERENCE =
+  /\b(this|that|these|the|my|your|our)\s+(task|story|ticket|bug|fix|crash|incident|issue|pr|pull request|review|screen|build|release|feature|estimate|endpoint|api|spec|designs?|refactor|sprint|demo|chart|plan)\b|\bwhat (are|were) you (doing|working on)\b|\bwhat did you (get done|do) yesterday\b|\bwhat happened\b|\bis (that|it|this) realistic\b|\bwhere are you with\b|\bnext steps\b/i;
+/** A context line that goes on after who is speaking: a second sentence or a list after a colon. */
+const FACTS_CUE = /[.:]\s+\S/;
+
 /** Sentences in an answer; "e.g." and decimals are rare enough in spoken answers to ignore. */
 export function sentenceCount(s: string) {
   return s.split(/[.?!]+(?:\s+|$)/).filter((p) => /[\p{L}\p{N}]/u.test(p)).length;
@@ -273,6 +283,11 @@ export function checkItem(cell: Cell, item: GeneratedItem, known: Known = emptyK
     if (HIDDEN_STANCE.has(cell.fn.key) && CLOSED_QUESTION.test(prompt) && !STANCE_CUE.test(item.context.trim())) {
       problems.push("closed question with a hidden position: the context must say what he wants");
     }
+    // An interviewer asks about his own experience ("What happened?"), which he knows.
+    if (cell.situation.key !== "interview" && SCENE_REFERENCE.test(prompt) && !FACTS_CUE.test(item.context.trim())) {
+      problems.push("question about a scene he cannot see: the context must give its facts");
+    }
+    if (item.context.trim().length > MAX_QUICK_CONTEXT) problems.push(`context is longer than ${MAX_QUICK_CONTEXT} characters`);
     if (CZECH_LETTERS.test(prompt)) problems.push("quick-answer prompt is not English");
     if ((prompt.match(/\?/g) ?? []).length > 1) problems.push("more than one question in the prompt");
     if (BANNED_PROMPT_FRAMES.test(prompt)) problems.push("prompt describes a scenario instead of direct speech");

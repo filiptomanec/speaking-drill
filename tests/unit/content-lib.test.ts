@@ -134,6 +134,8 @@ describe("prompts", () => {
     expect(SYSTEM).toMatch(/"grammar_target": only a label/);
     expect(SYSTEM).toMatch(/He sees only the question and the context line/);
     expect(SYSTEM).toMatch(/starts with a direct answer to the question/);
+    expect(SYSTEM).toMatch(/the context must also give 2–3 facts of that situation/);
+    expect(SYSTEM).toMatch(/At most two short sentences and 140 characters/);
   });
 
   it("the grammar label is restricted to the list by the output schema", () => {
@@ -175,6 +177,7 @@ describe("checkItem", () => {
   const quickItem = (over: Partial<GeneratedItem>) =>
     make({
       prompt: "Can you see my screen?",
+      context: "Na callu s kolegou. Sdílí obrazovku, ale je dost malá.",
       reference_answers: ["Yes, I can see it. It's a bit small, though.", "Not yet. I think it's still loading."],
       target_phrase: "I can see it",
       meaning_units: [
@@ -231,6 +234,29 @@ describe("checkItem", () => {
     expect(checkItem(cell, { ...skip, context: "Kolega chce mergnout opravu bez testů. Nesouhlasíš – řekni proč." })).toEqual([]);
     expect(checkItem(cell, { ...skip, prompt: "What do you think about skipping the tests here?" })).toEqual([]);
     expect(checkItem({ ...cell, fn: fn("explain") }, skip)).toEqual([]);
+  });
+
+  it("a question about a scene he cannot see needs its facts in a short context", () => {
+    const planning = situation("planning");
+    const cell: Cell = { mode: "quick_answer", situation: planning, topic: planning.topics[0], fn: fn("explain"), level: 1 };
+    const hardest = quickItem({
+      prompt: "Which part of this task is the hardest to estimate?",
+      context: "Na refinementu se tě product owner ptá, kde je v odhadu největší nejistota.",
+      reference_answers: ["The API part, because the backend isn't ready.", "Testing, I think. Bugs are hard to predict."],
+      target_phrase: "because the backend isn't ready",
+    });
+    expect(checkItem(cell, hardest)).toEqual(["question about a scene he cannot see: the context must give its facts"]);
+    const facts = "Refinement, ptá se product owner. Úkol: UI, napojení na API a testy. Backend ještě není hotový.";
+    expect(checkItem(cell, { ...hardest, context: facts })).toEqual([]);
+    expect(checkItem(cell, { ...hardest, context: `${facts} ${facts}` })).toEqual(["context is longer than 140 characters"]);
+    for (const prompt of ["What did you get done yesterday?", "Is that realistic?", "Did you look at my PR?"]) {
+      expect(checkItem(cell, { ...hardest, prompt })).toContain("question about a scene he cannot see: the context must give its facts");
+    }
+    // His own experience or general knowledge needs no facts.
+    expect(checkItem(cell, { ...hardest, prompt: "How do you usually estimate a new feature?" })).toEqual([]);
+    const interview = situation("interview");
+    const story = { ...hardest, prompt: "Tell me about a deadline you missed. What happened?" };
+    expect(checkItem({ ...cell, situation: interview, topic: interview.topics[0] }, story)).toEqual([]);
   });
 
   it("keeps written-style linkers and slang out of spoken references", () => {
