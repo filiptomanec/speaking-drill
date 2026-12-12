@@ -294,13 +294,13 @@ input:focus-visible {
   animation: fade 0.2s ease-out var(--fix-at, 0.75s) both;
 }
 
-/* "Řekni to takhle": the underline grows while the sentence plays. */
+/* "Řekni to takhle": the underline grows while the sentence plays.
+   box-decoration-break stays "slice" (the default): the lines of a wrapped sentence then share one
+   background, so the underline runs along line 1, then line 2… With "clone" every line grew at once. */
 .kar {
   background: linear-gradient(var(--kar, var(--color-accent-mid)), var(--kar, var(--color-accent-mid))) no-repeat 0 100% / 100% 2px;
   padding-bottom: 1px;
   transition: background-color 0.2s;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
 }
 .kar[data-state="playing"] {
   --kar: var(--color-accent);
