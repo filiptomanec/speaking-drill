@@ -3,7 +3,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { MODELS } from "@/lib/config";
-import { drawCells, format, requestParams, toItemRow } from "../../scripts/content-lib";
+import { checkItem, drawCells, format, requestParams, toItemRow } from "../../scripts/content-lib";
 
 describe.skipIf(!process.env.ANTHROPIC_API_KEY)("content generator (real Claude, dry)", () => {
   it("produces valid items for two cells", { timeout: 300_000 }, async () => {
@@ -15,12 +15,13 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("content generator (real Claude,
       const text = msg.content.find((b) => b.type === "text");
       expect(text?.type).toBe("text");
       const item = format.parse((text as { text: string }).text);
+      console.log(`[${cell.mode} · ${cell.topic.key} · L${cell.level}] ${item.prompt}\n   → ${item.reference_answers.join(" | ")}`);
+      // The checks decide length, target phrase and banned patterns; the model has to pass them.
+      expect(checkItem(cell, item)).toEqual([]);
       const row = toItemRow(cell, item, msg.model);
       expect(row).not.toBeNull();
-      console.log(`[${cell.mode} · ${cell.situation.key} · L${cell.level}] ${row!.prompt}\n   → ${row!.reference_answers.join(" | ")}`);
-      expect(row!.reference_answers.length).toBeGreaterThanOrEqual(2);
-      if (cell.mode === "translation") expect(row!.prompt).toMatch(/[áčďéěíňóřšťúůýž]/i); // Czech prompt
-      expect(row!.reference_answers[0]).not.toMatch(/[čďěňřšťůž]/i); // English answers
+      // A short Czech sentence ("Jsi na mute.") may have no diacritics, so only the English side is checked.
+      expect(row!.reference_answers[0]).not.toMatch(/[čďěňřšťůž]/i);
     }
   });
 });
