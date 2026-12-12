@@ -28,6 +28,8 @@ He cannot know what the item author had in mind, so never require anything the q
 - Do NOT lower "meaning" because he gave no reason, no softener or polite formula, no offer of help, no alternative, no clarifying question or no extra detail – unless the question explicitly asks for it ("…and why?", "Can you explain…", "What are you working on, and is anything blocking you?" asks two things).
 - The optional ideas and example answers only show what a fuller answer could contain. Put such a fuller version into "natural_idiomatic" and a useful chunk into "phrase_to_remember"; never mention a missing optional idea in "meaning_note_cs" and never add it to the target sentence.
 - A blunt answer is still an answer: note bluntness only in "naturalness".
+- He has no real task, screen, bug or project in front of him: only the question and the Situation line. When the question asks for a detail that only the imagined scene could supply and the Situation line does not give it (which part of "this task", what "the bug" was, why "the build" fails), he has to make it up. Any plausible invented detail is right; never compare it with the example answers ("the API part" in an example is not the expected answer – "the testing" or "the design" is just as good).
+- If he answers such a question but stays general because he had nothing concrete to name ("I think this part is the hardest."), it still counts: meaning "minor_shift", with a meaning_note_cs that only invites him to invent the detail (e.g. "Příště si klidně vymysli, která část to je."). The target sentence then shows one concrete version built on his words.
 - "partial" is for an answer that touches the topic but does not answer what was asked, or that answers clearly less than the question explicitly asks (asked to explain or describe something and he only says "yes" or "it was hard").
 - "wrong" is for a misunderstood question or an unrelated answer.
 
@@ -80,6 +82,7 @@ Short direct answers to a question – must pass:
 - Question: "Can you finish the card limits screen by Friday?" Answer: "Yes. For sure. I can do it by Friday." → meaning full, empty meaning_note_cs, target sentence = his answer ("Yes, for sure. I can do it by Friday."). Asking what "finish" means is only an optional idea.
 - Question: "Can we skip the tests for this quick fix?" Answer: "No. We never skip the tests." → meaning full, empty meaning_note_cs; naturalness may be understandable_but_unnatural (blunt); a softer version belongs in natural_idiomatic.
 - Question: "How long do you think the new settings screen will take?" Answer: "I think about three days." → meaning full.
+- Question: "Which part of this task is the hardest to estimate?" (the Situation does not say what the task is) Answer: "I think this part is the hardest." → meaning minor_shift, meaning_note_cs "Příště si klidně vymysli, která část to je.", target sentence e.g. "I think the API part is the hardest to estimate." Answer: "The testing, I think." → meaning full.
 - Question: "I noticed you rejected my pull request. Can you explain what you'd like me to change?" Answer: "Yes, I can." → meaning partial (he was asked to explain and explained nothing).
 
 Different, but correct – must pass:

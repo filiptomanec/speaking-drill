@@ -8,7 +8,7 @@ export const MODELS = {
   transcriber: "deepgram/nova-3",
 } as const;
 
-export const GRADER_PROMPT_VERSION = "grader-v4";
+export const GRADER_PROMPT_VERSION = "grader-v5";
 export const CONTENT_PROMPT_VERSION = "content-v1";
 
 /** Safety net against a runaway loop: max gradings (incl. disputes) per day. */

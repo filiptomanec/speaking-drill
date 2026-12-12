@@ -24,6 +24,11 @@ export const EVAL_CASES: EvalCase[] = [
   { id: "q17-short", item: 17, input: "voice", answer: "yes i went hiking", pass: true, why: "short small-talk reply" },
   { id: "q11-short", item: 11, input: "voice", answer: "i'm working on the login screen and nothing is blocking me", pass: true, why: "both asked parts, briefly" },
   { id: "q14-no-explanation", item: 14, input: "text", answer: "Yes, I can.", pass: false, why: "asked to explain, explains nothing" },
+  // Quick answer about a scene he cannot see: an invented detail is right, a general reply still counts
+  { id: "q100-vague", item: 100, input: "voice", answer: "i think this part is the hardest", pass: true, why: "nothing concrete to name; invited to invent, not failed" },
+  { id: "q100-other-detail", item: 100, input: "voice", answer: "the testing i think", pass: true, why: "a different invented detail than the examples" },
+  { id: "q100-offtopic", item: 100, input: "text", answer: "I like estimating tasks with my team.", pass: false, why: "does not say which part" },
+  { id: "q14-invented", item: 14, input: "voice", answer: "yes i'd like you to split the big component into two smaller ones", pass: true, why: "invented but plausible change" },
   // Correct but stiff, word for word from Czech: still passes; "Řekni to takhle" must sound natural
   { id: "t8-stiff", item: 8, input: "voice", answer: "i just make sure that i understand it correctly the buttons must be visible also in the dark mode", pass: true, why: "Czech word order, natural target expected" },
   { id: "t5-czech-order", item: 5, input: "voice", answer: "on it i still work but i wait until designer sends me final version", pass: true, why: "Czech word order and tenses" },
