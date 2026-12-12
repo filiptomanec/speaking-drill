@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
+import type { Outcome } from "@/components/ink";
+import { Segmented } from "@/components/segmented";
 import { type InputMode, type Mode, SESSION_MINUTES } from "@/lib/config";
 import type { Item } from "@/lib/types";
 import { Drill } from "./drill";
@@ -12,13 +14,6 @@ import { unlockTts } from "./tts";
 import { useRecorder } from "./use-recorder";
 
 type Minutes = (typeof SESSION_MINUTES)[number];
-
-const MINUTE_WORD: Record<Minutes, string> = {
-  5: "pětiminutovku",
-  10: "desetiminutovku",
-  20: "dvacetiminutovku",
-  30: "třicetiminutovku",
-};
 
 const MODES: { id: Mode; title: string; desc: string }[] = [
   { id: "quick_answer", title: "Rychlá odpověď", desc: "Uslyšíš otázku, odpovídáš 20–40 vteřin." },
@@ -32,6 +27,9 @@ type Running = {
   endsAt: number;
   mode: Mode;
   inputMode: InputMode;
+  minutes: number;
+  /** Result of each sentence so far, for the progress segments. */
+  results: (Outcome | null)[];
 };
 
 type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode };
@@ -56,10 +54,13 @@ type DueByMode = Partial<Record<Mode, number>>;
 
 export function Trainer({
   aside,
+  weekStrip,
   dueByMode,
   duePromise,
 }: {
   aside?: ReactNode;
+  /** This week on a phone: one line between two rules (the computer has the side panel). */
+  weekStrip?: ReactNode;
   dueByMode?: DueByMode;
   /** Streams in from the server; the trainer renders (and works) before it resolves. */
   duePromise?: Promise<DueByMode>;
@@ -133,6 +134,8 @@ export function Trainer({
         endsAt: Date.now() + prefs.minutes * 60_000,
         mode: prefs.mode,
         inputMode,
+        minutes: prefs.minutes,
+        results: [],
       });
     } catch (e) {
       recorder.release();
@@ -150,7 +153,7 @@ export function Trainer({
       const res = await fetch(`/api/sessions/${running.sessionId}/finish`, { method: "POST" });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error ?? `Chyba ${res.status}`);
-      setSummary({ ...(json as SessionSummary), mode: running.mode, inputMode: running.inputMode });
+      setSummary({ ...(json as SessionSummary), mode: running.mode, inputMode: running.inputMode, minutes: running.minutes });
     } catch (e) {
       // Back to the start screen with the reason; the answers themselves are already saved.
       setSummary(null);
@@ -170,6 +173,15 @@ export function Trainer({
     }
     setRunning({ ...running, index: running.index + 1 });
   }, [finish, running]);
+
+  const onOutcome = useCallback((o: Outcome | null) => {
+    setRunning((r) => {
+      if (!r || r.results[r.index] === o) return r;
+      const results = [...r.results];
+      results[r.index] = o;
+      return { ...r, results };
+    });
+  }, []);
 
   if (summary) {
     return (
@@ -208,6 +220,8 @@ export function Trainer({
             recorder={recorder}
             timeLeft={formatLeft(left)}
             timeUp={left <= 0 || running.index + 1 >= running.items.length}
+            results={running.results}
+            onOutcome={onOutcome}
             onNext={next}
             onEnd={finish}
           />
@@ -216,110 +230,84 @@ export function Trainer({
     );
   }
 
+  const dueNote = duePromise ? (
+    <Suspense fallback={null}>
+      <DueFromPromise promise={duePromise} mode={prefs.mode} />
+    </Suspense>
+  ) : (
+    <DueNote due={dueByMode?.[prefs.mode] ?? 0} />
+  );
+  const mode = MODES.find((m) => m.id === prefs.mode) ?? MODES[0];
+
   return (
-    <div className="flex flex-1 flex-col gap-10 pt-10 sm:flex-row sm:gap-20 sm:pt-16">
-      <section className="flex flex-1 flex-col sm:max-w-xl">
-        <h1 className="font-serif text-[40px] leading-[1.05] sm:text-[56px]">Kolik času dnes máš?</h1>
+    <div className="flex flex-1 flex-col pt-6 sm:flex-row sm:gap-20 sm:pt-12">
+      <section className="flex flex-1 flex-col sm:max-w-[560px]">
+        <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Kolik času dnes máš?</h1>
+        {dueNote}
 
-        <div className="mt-7 flex gap-2.5" role="radiogroup" aria-label="Délka">
-          {SESSION_MINUTES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={prefs.minutes === m}
-              onClick={() => update({ minutes: m })}
-              className={`h-12 min-w-[64px] flex-1 rounded-full border text-base font-medium sm:h-14 sm:flex-none sm:px-7 ${
-                prefs.minutes === m ? "border-ink bg-ink text-white" : "border-line-strong text-ink"
-              }`}
-            >
-              {m} min
-            </button>
-          ))}
-        </div>
-
-        <div className="mt-10" role="radiogroup" aria-label="Režim">
-          <p className="cap mb-1">Režim</p>
-          {MODES.map((m) => {
-            const selected = prefs.mode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => update({ mode: m.id })}
-                className="flex w-full items-start gap-4 border-b border-line py-4 text-left"
-              >
-                <span
-                  className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                    selected ? "border-accent" : "border-line-strong"
-                  }`}
-                >
-                  {selected && <span className="h-2.5 w-2.5 rounded-full bg-accent" />}
-                </span>
-                <span>
-                  <span className={`block font-serif text-xl ${selected ? "text-ink" : "text-muted"}`}>{m.title}</span>
-                  <span className="block text-sm text-muted">{m.desc}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-6 flex items-center gap-3 text-sm">
-          <span className="text-muted">Odpovídám</span>
-          {(["voice", "text"] as const).map((im, i) => (
-            <span key={im} className="flex items-center gap-3">
-              {i > 0 && <span className="text-faint">/</span>}
-              <button
-                type="button"
-                onClick={() => update({ inputMode: im })}
-                aria-pressed={prefs.inputMode === im}
-                className={`min-h-11 ${
-                  prefs.inputMode === im ? "font-semibold text-ink underline decoration-2 underline-offset-4" : "text-muted"
-                }`}
-              >
-                {im === "voice" ? "Hlas" : "Text"}
-              </button>
-            </span>
-          ))}
+        <div className="anim-up mt-5 flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <p id="seg-minutes" className="cap">
+              Délka
+            </p>
+            <Segmented
+              label="Délka"
+              labelledBy="seg-minutes"
+              options={SESSION_MINUTES.map((m) => ({ value: m, label: `${m} min` }))}
+              value={prefs.minutes}
+              onChange={(m) => update({ minutes: m })}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <p id="seg-mode" className="cap">
+              Režim
+            </p>
+            <Segmented
+              label="Režim"
+              labelledBy="seg-mode"
+              options={MODES.map((m) => ({ value: m.id, label: m.title }))}
+              value={prefs.mode}
+              onChange={(m) => update({ mode: m })}
+            />
+            <p key={mode.id} className="anim-up min-h-[18px] text-[13px] text-muted">
+              {mode.desc}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <p id="seg-input" className="cap">
+              Odpovídám
+            </p>
+            <Segmented
+              label="Odpovídám"
+              labelledBy="seg-input"
+              options={[
+                { value: "voice" as const, label: "Hlasem" },
+                { value: "text" as const, label: "Textem" },
+              ]}
+              value={prefs.inputMode}
+              onChange={(im) => update({ inputMode: im })}
+            />
+          </div>
         </div>
 
         <SoundSettings />
 
+        {weekStrip && <div className="sm:hidden">{weekStrip}</div>}
+
         {error && <p className="mt-4 text-sm text-bad">{error}</p>}
 
-        <div className="mt-auto pt-10 sm:mt-10">
+        <div className="mt-auto pt-6 sm:mt-6 sm:pt-0">
           <button
             type="button"
             onClick={() => start()}
             disabled={starting}
-            className="h-14 w-full rounded-full bg-accent text-base font-semibold text-white disabled:opacity-60 sm:w-auto sm:px-10"
+            className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60 sm:w-[280px]"
           >
-            {starting ? "Připravuji…" : `Začít ${MINUTE_WORD[prefs.minutes]}`}
+            {starting ? "Připravuji…" : `Začít · ${prefs.minutes} min`}
           </button>
-          <p className="mt-3 text-center text-[13px] text-muted sm:text-left">
-            {duePromise ? (
-              <Suspense fallback={null}>
-                <DueFromPromise promise={duePromise} mode={prefs.mode} />
-              </Suspense>
-            ) : (
-              <DueNote due={dueByMode?.[prefs.mode] ?? 0} />
-            )}
-            {prefs.inputMode === "voice" ? (
-              <button type="button" onClick={() => update({ inputMode: "text" })} className="underline underline-offset-4">
-                Raději napíšu
-              </button>
-            ) : (
-              <button type="button" onClick={() => update({ inputMode: "voice" })} className="underline underline-offset-4">
-                Raději řeknu nahlas
-              </button>
-            )}
-          </p>
         </div>
       </section>
-      {aside && <aside className="hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
+      {aside && <aside className="mt-14 hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
     </div>
   );
 }
@@ -333,7 +321,7 @@ function SoundSettings() {
     { key: "autoRecordRepeat", label: "Nahrávat zopakování samo" },
   ];
   return (
-    <div className="mt-1 text-sm">
+    <div className="mt-2 text-sm">
       <button
         type="button"
         aria-expanded={open}
@@ -370,7 +358,7 @@ function DueFromPromise({ promise, mode }: { promise: Promise<DueByMode>; mode: 
 
 function DueNote({ due }: { due: number }) {
   if (due <= 0) return null;
-  return <>{`Vrátí se ${due} ${due === 1 ? "věta" : due < 5 ? "věty" : "vět"} z minula · `}</>;
+  return <p className="anim-up mt-2 text-sm text-muted">{`Vrátí se ${due} ${due === 1 ? "věta" : due < 5 ? "věty" : "vět"} z minula.`}</p>;
 }
 
 /** The server sends a few spare items beyond what fits in the time; the bar shows the planned count. */

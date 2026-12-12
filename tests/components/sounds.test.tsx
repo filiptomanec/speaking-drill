@@ -30,6 +30,13 @@ describe("sound cues (Web Audio, no files)", () => {
     expect(heard.fail).toBe("392-294"); // falling
   });
 
+  it("the end of a session plays a rising chord with a short buzz", () => {
+    const audio = installFakeAudio();
+    expect(playCue("done")).toBe(cueMs("done"));
+    expect(melody(audio.tones)).toBe("523-659-784");
+    expect(audio.vibrate).toHaveBeenCalledWith(30);
+  });
+
   it("the switch is kept in the browser and silences everything", () => {
     const audio = installFakeAudio();
     updateSettings({ sounds: false });

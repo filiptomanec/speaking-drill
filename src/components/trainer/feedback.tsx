@@ -1,33 +1,46 @@
 "use client";
 
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { Icon, VerdictMark, outcomeOf } from "@/components/ink";
 import { sameWords } from "@/lib/grading/target";
 import { formatSeconds } from "@/lib/stats";
 import type { AttemptMetrics, Grade, Item } from "@/lib/types";
 import { AnnotatedText, CATEGORY_CS, SEVERITY_CS, sortErrors } from "./annotate";
 
-/** What he answered to, in small print: the Czech sentence or the English question. */
+/** What he answered to, in small print: the Czech sentence or the English question (at most two lines). */
 export function PromptLine({ item }: { item: Item }) {
   return (
-    <p className="text-[13px] leading-snug text-muted sm:text-sm">
+    <p className="anim-up line-clamp-2 text-[13px] leading-[1.35] text-muted sm:text-[15px]">
       <span className="sr-only">{item.mode === "translation" ? "Věta k překladu: " : "Otázka: "}</span>
       {item.prompt}
     </p>
   );
 }
 
-/** One line: Splněno / Nesplněno, plus "pomalu" when it passed late. */
-export function Verdict({ passed, onTime }: { passed: boolean | null; onTime: boolean | null }) {
+/**
+ * One line: a drawn mark (tick / clock / cross) and the word. Re-keyed by the caller when a
+ * second opinion changes the verdict, so the mark draws again.
+ */
+export function Verdict({ passed, onTime, excluded }: { passed: boolean | null; onTime: boolean | null; excluded?: boolean }) {
+  if (excluded) {
+    return (
+      <div className="flex min-h-9 items-center gap-2.5">
+        <p className="font-serif text-[24px] leading-[1.1] text-muted sm:text-[27px]">Vyřazeno</p>
+      </div>
+    );
+  }
+  const kind = outcomeOf(passed, onTime) ?? "fail";
   return (
-    <div className="flex items-center gap-2.5">
-      <span
-        aria-hidden="true"
-        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[13px] text-white sm:h-7 sm:w-7 sm:text-[15px] ${passed ? "bg-ok" : "bg-err"}`}
-      >
-        {passed ? "✓" : "✗"}
-      </span>
-      <p className="font-serif text-[22px] leading-tight sm:text-[28px]">
+    <div className="flex min-h-9 items-center gap-2.5">
+      <VerdictMark kind={kind} draw size={32} />
+      <p className="font-serif text-[24px] leading-[1.1] sm:text-[27px]">
         <span>{passed ? "Splněno" : "Nesplněno"}</span>
-        {passed && onTime === false && <span className="ml-2 font-sans text-base text-err">· pomalu</span>}
+        {kind === "slow" && (
+          <span className="ml-1 align-middle font-sans text-[14px] font-semibold text-slow">
+            <span aria-hidden="true">· </span>
+            <span className="sr-only">, </span>pomalu
+          </span>
+        )}
       </p>
     </div>
   );
@@ -36,20 +49,68 @@ export function Verdict({ passed, onTime }: { passed: boolean | null; onTime: bo
 /** The meaning note only when the meaning is off: one short line. */
 export function MeaningNote({ grade }: { grade: Grade }) {
   if (grade.meaning === "full" || !grade.meaning_note_cs.trim()) return null;
-  return <p className="mt-1 line-clamp-2 text-sm leading-snug text-err">{grade.meaning_note_cs}</p>;
+  return <p className="mt-0.5 line-clamp-2 text-sm leading-snug text-err">{grade.meaning_note_cs}</p>;
 }
 
 /** "Řekl jsi": the learner's words with at most two mistakes struck out and corrected. */
 export function SaidLine({ text, grade, typed }: { text: string; grade: Grade | null; typed?: boolean }) {
   return (
-    <section>
-      {/* The struck-out words say it is his sentence; the label is for screen readers (and saves a line). */}
-      <p className="cap max-sm:sr-only">{typed ? "Napsal jsi" : "Řekl jsi"}</p>
-      <p className="font-serif text-[18px] leading-[1.6] sm:text-[24px] sm:leading-[1.8]">
+    <section className="anim-up [animation-delay:120ms]">
+      <p className="cap">{typed ? "Napsal jsi" : "Řekl jsi"}</p>
+      <p className="font-serif text-[18px] leading-[1.6] sm:text-[25px] sm:leading-[1.95]">
         {grade ? <AnnotatedText text={text} errors={sortErrors(grade.errors).slice(0, 2)} /> : text}
       </p>
     </section>
   );
+}
+
+export type UnderlineState = "idle" | "playing" | "ok";
+
+/** "Řekni to takhle": the sentence with an underline that grows while it plays. */
+export function TargetBlock(props: {
+  target: string;
+  underline: UnderlineState;
+  /** How long the sentence takes to say, for the growing underline (an estimate). */
+  speakMs: number;
+  playing: boolean;
+  onPlay: (() => void) | null;
+  children?: ReactNode;
+}) {
+  return (
+    <section className="anim-up [animation-delay:300ms]">
+      <div className="flex items-center">
+        <p className="cap">Řekni to takhle</p>
+        {props.onPlay && (
+          <button
+            type="button"
+            onClick={props.onPlay}
+            aria-label={props.playing ? "Zastavit přehrávání" : "Přehrát větu"}
+            className="-my-3.5 flex h-11 w-11 items-center justify-center text-accent"
+          >
+            {props.playing ? <span className="h-3 w-3 rounded-[2px] bg-current" /> : <Icon name="speaker" className="h-5 w-5" />}
+          </button>
+        )}
+      </div>
+      <p className="mt-1 font-serif text-[23px] leading-[1.22] text-pretty short:mt-0.5 short:text-[21px] sm:text-[40px] sm:leading-[1.15]">
+        <span
+          key={props.underline}
+          data-testid="target-sentence"
+          data-state={props.underline}
+          className="kar"
+          style={{ "--speak-ms": `${props.speakMs}ms` } as CSSProperties}
+        >
+          {props.target}
+        </span>
+      </p>
+      {props.children}
+    </section>
+  );
+}
+
+/** Rough length of a sentence read aloud (the browser voice does not say it in advance). */
+export function estimateSpeechMs(text: string, rate = 0.95) {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.round((350 + words * 330) / rate);
 }
 
 /** One phrase to remember with one sentence of explanation. */
@@ -87,85 +148,131 @@ export function SpeedLine({ metrics, item, inputMode }: { metrics: AttemptMetric
 function ErrorNote({ e }: { e: Grade["errors"][number] }) {
   return (
     <div>
-      <p className="mb-1 text-[13px] font-semibold text-err">
-        <span className="line-through decoration-1 opacity-70">{e.span}</span> → {e.correction} · {CATEGORY_CS[e.category]} ·{" "}
-        {SEVERITY_CS[e.severity]}
+      <p className="text-[13px] font-semibold text-err">
+        <span className="font-normal line-through decoration-1">{e.span}</span> → {e.correction}
+        <span className="font-normal text-muted">
+          {" "}
+          · {CATEGORY_CS[e.category]} · {SEVERITY_CS[e.severity]}
+        </span>
       </p>
-      <p className="text-sm leading-relaxed">{e.explanation_cs}</p>
+      <p className="mt-0.5 text-sm leading-relaxed">{e.explanation_cs}</p>
     </div>
   );
 }
 
-/**
- * Everything beyond the essentials, collapsed: the phrase to remember, each mistake explained,
- * what was avoided, the idiomatic version, the colleague's example and the speed numbers.
- */
-export function DetailsToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+/** "Podrobnosti ›": opens the sheet. */
+export function DetailsToggle({ open, onToggle, buttonRef }: { open: boolean; onToggle: () => void; buttonRef?: RefObject<HTMLButtonElement | null> }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       aria-expanded={open}
-      aria-controls="feedback-details"
+      aria-haspopup="dialog"
       onClick={onToggle}
-      className="flex min-h-11 items-center gap-1.5 text-left text-[13px] text-muted"
+      className="anim-up -ml-1 flex min-h-11 items-center gap-0.5 text-left text-[13px] text-muted [animation-delay:300ms]"
     >
-      <span aria-hidden="true" className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}>
-        ›
-      </span>
+      <Icon name="chev" className="h-4 w-4" />
       Podrobnosti
     </button>
   );
 }
 
-export function Details(props: {
-  open: boolean;
-  grade: Grade | null;
-  item: Item;
-  target: string;
-  metrics: AttemptMetrics;
-  inputMode: "voice" | "text";
-}) {
-  const { open, grade, item, target, metrics, inputMode } = props;
+/** Everything beyond the essentials: each mistake explained, speed, the phrase to remember… */
+export function DetailsContent(props: { grade: Grade | null; item: Item; target: string; metrics: AttemptMetrics; inputMode: "voice" | "text" }) {
+  const { grade, item, target, metrics, inputMode } = props;
   const errors = grade ? sortErrors(grade.errors) : [];
   const idiomatic = grade?.natural_idiomatic?.trim() ?? "";
   return (
-    <section>
-      {open && (
-        <div id="feedback-details" className="flex flex-col gap-5 border-t border-line pt-4 pb-4">
-          {grade && <Tip grade={grade} />}
-          {errors.length > 0 && (
-            <div className="flex flex-col gap-4">
-              <p className="cap">Chyby</p>
-              {errors.map((e, i) => (
-                <ErrorNote key={i} e={e} />
-              ))}
-            </div>
-          )}
-          {grade?.avoided_hard_part && grade.avoided_note_cs && (
-            <div>
-              <p className="cap mb-1">Vyhnul ses</p>
-              <p className="text-sm leading-relaxed">{grade.avoided_note_cs}</p>
-            </div>
-          )}
-          {idiomatic && !sameWords(idiomatic, target) && (
-            <div>
-              <p className="cap mb-1">Idiomatičtěji</p>
-              <p className="font-serif text-lg leading-snug">{idiomatic}</p>
-            </div>
-          )}
-          {item.reference_answers[0] && (
-            <div>
-              <p className="cap mb-1">Jak by to řekl kolega · příklad</p>
-              <p className="font-serif text-lg leading-snug italic">{item.reference_answers[0]}</p>
-            </div>
-          )}
-          <div>
-            <p className="cap mb-1">Rychlost</p>
-            <SpeedLine metrics={metrics} item={item} inputMode={inputMode} />
-            {metrics.retried && <p className="mt-1 text-[13px] text-muted">Opakovaný pokus: rychlost se do statistik nepočítá.</p>}
-          </div>
+    <div id="feedback-details" className="flex flex-col gap-4">
+      {errors.map((e, i) => (
+        <ErrorNote key={i} e={e} />
+      ))}
+      <div>
+        <SpeedLine metrics={metrics} item={item} inputMode={inputMode} />
+        {metrics.retried && <p className="mt-1 text-[13px] text-muted">Opakovaný pokus: rychlost se do statistik nepočítá.</p>}
+      </div>
+      {grade && <Tip grade={grade} />}
+      {grade?.avoided_hard_part && grade.avoided_note_cs && (
+        <div>
+          <p className="cap mb-1">Vyhnul ses</p>
+          <p className="text-sm leading-relaxed">{grade.avoided_note_cs}</p>
         </div>
       )}
-    </section>
+      {idiomatic && !sameWords(idiomatic, target) && (
+        <div>
+          <p className="cap mb-1">Idiomatičtěji</p>
+          <p className="font-serif text-lg leading-snug">{idiomatic}</p>
+        </div>
+      )}
+      {item.reference_answers[0] && (
+        <div>
+          <p className="cap mb-1">Jak by to řekl kolega · příklad</p>
+          <p className="font-serif text-lg leading-snug italic">{item.reference_answers[0]}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A dialog: a sheet from below on a phone, a panel from the right on a computer. Esc, the
+ * scrim and the cross close it; focus stays inside (the caller returns it to the trigger).
+ */
+export function DetailsSheet({ open, onClose, children, actions }: { open: boolean; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const f = [...panelRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input, [tabindex]:not([tabindex='-1'])")];
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-stretch sm:justify-end">
+      <div className="sheet-scrim absolute inset-0 bg-[rgba(27,31,42,.3)]" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="details-title"
+        className="sheet-panel pb-safe relative flex max-h-[85dvh] w-full flex-col overflow-y-auto rounded-t-[20px] bg-paper px-6 pt-1.5 sm:max-h-none sm:w-[440px] sm:rounded-none sm:px-9 sm:pt-5"
+      >
+        <div className="-mr-2.5 flex items-center justify-between">
+          <p id="details-title" className="cap">
+            Podrobnosti
+          </p>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Zavřít podrobnosti" className="flex h-11 w-11 items-center justify-center text-muted">
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="mt-2 flex-1">{children}</div>
+        {actions && <div className="mt-5 flex flex-wrap gap-x-6 border-t border-line pt-1.5">{actions}</div>}
+      </div>
+    </div>
   );
 }

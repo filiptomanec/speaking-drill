@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { GradeError } from "@/lib/types";
 
 export const CATEGORY_CS: Record<string, string> = {
@@ -69,21 +70,33 @@ export function isShortFix(e: GradeError) {
 }
 
 /**
- * The learner's sentence with mistakes struck out. A short fix sits above its words as ruby
- * text, which reserves its own room in the line: nothing overlaps, even when lines wrap.
+ * The learner's sentence with mistakes struck out. The strike is drawn from the left (the
+ * second mistake 300 ms after the first); a short fix sits above its words as ruby text, which
+ * reserves its own room in the line: nothing overlaps, even when lines wrap.
  */
 export function AnnotatedText({ text, errors }: { text: string; errors: GradeError[] }) {
   if (!text.trim()) return <span className="text-muted italic">(nic)</span>;
+  let k = 0;
   return (
     <>
       {segments(text, errors).map((s, i) => {
         if (!s.error) return <span key={i}>{s.text}</span>;
-        const struck = <span className="text-muted line-through decoration-err decoration-2">{s.text}</span>;
-        if (!isShortFix(s.error)) return <span key={i}>{struck}</span>;
+        const n = k++;
+        const timing = { "--strike-at": `${550 + n * 300}ms`, "--fix-at": `${750 + n * 300}ms` } as CSSProperties;
+        const short = isShortFix(s.error);
+        const struck = (
+          <span data-struck className={`strike [box-decoration-break:clone] ${short ? "whitespace-nowrap" : ""}`} style={timing}>
+            <span className="sr-only">přeškrtnuto: </span>
+            {s.text}
+          </span>
+        );
+        if (!short) return <span key={i}>{struck}</span>;
         return (
           <ruby key={i} className="[ruby-align:center]">
             {struck}
-            <rt className="pb-0.5 font-sans text-[0.62em] leading-none font-semibold text-err">{s.error.correction.trim()}</rt>
+            <rt className="strike-fix pb-0.5 font-sans text-[0.62em] leading-none font-semibold text-err" style={timing}>
+              {s.error.correction.trim()}
+            </rt>
           </ruby>
         );
       })}

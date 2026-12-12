@@ -72,18 +72,23 @@ describe("session time", () => {
     });
     render(<Trainer />);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await user.click(await screen.findByRole("button", { name: "Začít pětiminutovku" }));
-    expect(await screen.findByText(/1 ze 3 · zbývá 5:00/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Začít · 5 min" }));
+    expect(await screen.findByRole("img", { name: "Věta 1 z 3" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Zbývá 5:00")).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it by Friday.{Enter}");
-    expect(await screen.findByRole("button", { name: "Další věta →" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Další věta" })).toBeInTheDocument();
+    // The first segment of the progress now carries the result.
+    const bar = screen.getByRole("img", { name: "Věta 1 z 3" });
+    expect(bar.children[0]).toHaveAttribute("data-seg", "current-ok");
 
     await act(async () => {
       vi.advanceTimersByTime(5 * 60_000 + 1000);
     });
-    expect(screen.getByText(/zbývá 0:00/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Zbývá 0:00")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Dokončit session" }));
     expect(await screen.findByRole("heading", { name: "1 z 1 správně a včas" })).toBeInTheDocument();
+    expect(screen.getByText("Hotovo · 5 minut · 1 věta")).toBeInTheDocument();
     expect(calls.map((c) => c.url)).toEqual(["/api/sessions", "/api/attempts", "/api/sessions/s1/finish"]);
   });
 });
@@ -97,8 +102,8 @@ describe("ending a session", () => {
     });
     render(<Trainer />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Začít pětiminutovku" }));
-    await user.click(await screen.findByRole("button", { name: "Ukončit" }));
+    await user.click(await screen.findByRole("button", { name: "Začít · 5 min" }));
+    await user.click(await screen.findByRole("button", { name: "Ukončit trénink" }));
     expect(await screen.findByText(/Shrnutí se nepovedlo načíst \(db down\)\. Odpovědi jsou uložené\./)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
@@ -115,12 +120,12 @@ describe("home data streaming in (regression: choices lost when the data arrived
     // Clicks inside an awaited act too: userEvent's own wrapper leaves React's retry of
     // the suspended part outside act, where it never flushes in jsdom.
     await act(async () => screen.getByRole("radio", { name: "5 min" }).click());
-    expect(screen.getByRole("button", { name: "Začít pětiminutovku" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Začít · 5 min" })).toBeInTheDocument();
 
     await act(async () => due.resolve({ translation: 3 }));
     expect(await screen.findByText(/Vrátí se 3 věty z minula/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "5 min" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("button", { name: "Začít pětiminutovku" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Začít · 5 min" })).toBeInTheDocument();
   });
 
   it("the home page renders the trainer directly, not as a Suspense fallback that gets replaced", async () => {
@@ -135,6 +140,27 @@ describe("home data streaming in (regression: choices lost when the data arrived
     expect(el.type).toBe(FreshTrainer);
     expect(el.props.duePromise).toBeInstanceOf(Promise);
     vi.doUnmock("@/lib/server/stats-data");
+  });
+});
+
+describe("the start screen", () => {
+  it("three segmented choices work as radio groups with arrow keys, and the button says how long", async () => {
+    mockFetch({});
+    render(<Trainer />);
+    const minutes = screen.getByRole("radiogroup", { name: "Délka" });
+    const ten = screen.getByRole("radio", { name: "10 min" }); // the default
+    expect(ten).toHaveAttribute("aria-checked", "true");
+    expect(ten).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("radio", { name: "5 min" })).toHaveAttribute("tabindex", "-1");
+    ten.focus();
+    await userEvent.setup().keyboard("{ArrowLeft}");
+    const five = screen.getByRole("radio", { name: "5 min" });
+    expect(five).toHaveAttribute("aria-checked", "true");
+    expect(five).toHaveFocus();
+    expect(minutes).toContainElement(five);
+    expect(screen.getByRole("button", { name: "Začít · 5 min" })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("radio", { name: "Textem" }));
+    expect(JSON.parse(localStorage.getItem("drill-prefs-v1")!)).toMatchObject({ minutes: 5, inputMode: "text" });
   });
 });
 

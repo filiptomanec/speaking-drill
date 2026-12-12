@@ -2,14 +2,17 @@ import { expect, type Page } from "@playwright/test";
 
 export const PASSWORD = process.env.E2E_APP_PASSWORD!;
 
-/** Clicks the input-mode toggle until it reports pressed (a click before hydration is lost). */
+/** Picks "Hlasem" / "Textem" until it reports checked (a click before hydration is lost). */
 export async function chooseInput(page: Page, input: "Hlas" | "Text") {
-  const button = page.getByRole("button", { name: input, exact: true });
+  const button = page.getByRole("radio", { name: input === "Hlas" ? "Hlasem" : "Textem", exact: true });
   await expect(async () => {
     await button.click();
-    await expect(button).toHaveAttribute("aria-pressed", "true", { timeout: 500 });
+    await expect(button).toHaveAttribute("aria-checked", "true", { timeout: 500 });
   }).toPass();
 }
+
+/** The progress bar ("Věta 3 z 8"). */
+export const progress = (page: Page) => page.getByRole("img", { name: /^Věta \d+ z \d+$/ });
 
 export type SessionItem = { id: string; prompt: string; reference_answers: string[] };
 
@@ -25,7 +28,7 @@ export async function startSession(
   const created = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await page.getByRole("button", { name: /^Začít/ }).click();
   const items = ((await (await created).json()) as { items: SessionItem[] }).items;
-  await expect(page.getByText(/1 ze \d+ · zbývá/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Věta 1 z \d+$/ })).toBeVisible();
   return items;
 }
 
@@ -42,7 +45,7 @@ export async function answerText(page: Page, text: string) {
 
 /** The sentence under "Řekni to takhle". */
 export async function targetSentence(page: Page) {
-  return (await page.getByText("Řekni to takhle").locator("xpath=following-sibling::p[1]").textContent())!.trim();
+  return (await page.getByTestId("target-sentence").textContent())!.trim();
 }
 
 /** Types "Řekni to takhle" into the repeat field (focused on its own) and checks it matched. */
@@ -60,7 +63,7 @@ export async function repeatText(page: Page) {
  * reading; Space again ends the recording (the looping fake mic never pauses).
  */
 export async function repeatVoice(page: Page) {
-  const done = page.getByRole("button", { name: "Hotovo ■" });
+  const done = page.getByRole("button", { name: "Ukončit nahrávání" });
   const listening = page.getByRole("button", { name: "Nahrát hned" });
   await expect(done.or(listening)).toBeVisible({ timeout: 15_000 });
   if (await listening.isVisible()) await page.keyboard.press("Space");
@@ -71,9 +74,9 @@ export async function repeatVoice(page: Page) {
   expect(((await (await checked).json()) as { passed: boolean }).passed).toBe(true);
 }
 
-/** The number of the item on screen ("3 ze 8 · zbývá …" → 3). Read it before answering. */
+/** The number of the item on screen (progress "Věta 3 z 8" → 3). Read it before answering. */
 export async function itemNumber(page: Page) {
-  return Number((await page.getByText(/^\d+ ze \d+ · zbývá/).textContent())!.match(/^(\d+)/)![1]);
+  return Number((await progress(page).getAttribute("aria-label"))!.match(/^Věta (\d+)/)![1]);
 }
 
 /**
@@ -83,12 +86,12 @@ export async function itemNumber(page: Page) {
  */
 export async function next(page: Page, from: number, opts: { click?: boolean } = {}) {
   if (opts.click) {
-    const button = page.getByRole("button", { name: /^(Další věta →|Dokončit session)$/ });
+    const button = page.getByRole("button", { name: /^(Další věta|Dokončit session)$/ });
     await expect(button).toBeEnabled();
     await button.click();
   }
   const summary = page.getByRole("heading", { name: /z \d+ správně a včas/ });
-  const nextItem = page.getByText(new RegExp(`^${from + 1} ze \\d+ · zbývá`));
+  const nextItem = page.getByRole("img", { name: new RegExp(`^Věta ${from + 1} z \\d+$`) });
   await expect(summary.or(nextItem)).toBeVisible({ timeout: 10_000 });
   return summary.isVisible();
 }

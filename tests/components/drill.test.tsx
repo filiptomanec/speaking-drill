@@ -53,6 +53,20 @@ async function typeAnswer(text = "We won't make it") {
   await act(async () => {});
 }
 
+/** The bottom zone: line shape, status word and the main button's form (spec § 5). */
+function zone() {
+  const line = document.querySelector("[data-testid=ink-line]");
+  const button = document.querySelector<HTMLButtonElement>("button[data-primary]");
+  return {
+    shape: line?.getAttribute("data-shape") ?? null,
+    word: screen.getByRole("status").textContent,
+    form: button?.getAttribute("data-form") ?? null,
+    label: button?.getAttribute("aria-label") ?? null,
+  };
+}
+const ring = () => document.querySelector<SVGElement>("[data-testid=countdown-ring]");
+const openDetails = () => fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+
 const TARGET = "We will not make it by Friday, sorry.";
 const withErrors = grade({ errors: [err("won't", "noticeable", "will not")], target_sentence: TARGET });
 
@@ -131,7 +145,7 @@ describe("the result screen", () => {
     expect(screen.getByText("Chybí omluva.")).toBeInTheDocument();
     const said = screen.getByText("Napsal jsi").nextElementSibling as HTMLElement;
     // The two worst ones (not the cosmetic "We"), in sentence order.
-    expect([...said.querySelectorAll(".line-through")].map((s) => s.textContent)).toEqual(["won't", "make"]);
+    expect([...said.querySelectorAll("[data-struck]")].map((s) => s.lastChild?.textContent)).toEqual(["won't", "make"]);
     expect(screen.getByText("Řekni to takhle")).toBeInTheDocument();
     expect(screen.getAllByText(TARGET)).toHaveLength(1);
     expect(screen.queryByText("make it by Friday")).not.toBeInTheDocument(); // the tip waits under Podrobnosti
@@ -143,7 +157,8 @@ describe("the result screen", () => {
     }
     expect(screen.queryByText(/první úhoz/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    openDetails();
+    expect(screen.getByRole("dialog", { name: "Podrobnosti" })).toBeInTheDocument();
     expect(screen.getByText("Friday's off the table, sorry.")).toBeInTheDocument();
     expect(screen.getByText("We won't make it by Friday.")).toBeInTheDocument();
     expect(screen.getByText("vysvětlení We")).toBeInTheDocument();
@@ -159,17 +174,24 @@ describe("the result screen", () => {
     const props = renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
-    const next = await screen.findByRole("button", { name: "Další věta →" });
+    const next = await screen.findByRole("button", { name: "Další věta" });
     expect(next).toBeDisabled();
+    expect(zone()).toMatchObject({ shape: "calm", word: "Teď ty", form: "off" });
     const field = screen.getByLabelText("Napiš tu větu");
     await waitFor(() => expect(field).toHaveFocus());
 
     await user.type(field, "wrong{Enter}");
-    expect(await screen.findByText(/Ještě to nesedí/)).toBeInTheDocument();
+    expect(await screen.findByText("Ještě jednou")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "trouble", form: "off" });
+    expect(screen.getByText("Napsal jsi: „wrong“")).toBeInTheDocument();
     expect(next).toBeDisabled();
     await user.clear(field);
     await user.type(field, `${TARGET}{Enter}`);
-    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
+    expect(await screen.findByText("Sedí")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "done", form: "next" });
+    expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "ok");
+    // The ring counts down the automatic move: as long as REPEAT_ADVANCE_MS.
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${REPEAT_ADVANCE_MS}ms`);
     expect(next).toBeEnabled();
     expect(props.onNext).not.toHaveBeenCalled();
     await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
@@ -182,11 +204,13 @@ describe("the result screen", () => {
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     const field = await screen.findByLabelText("Napiš tu větu");
     await user.type(field, "one{Enter}");
-    await screen.findByText(/Ještě to nesedí/);
+    await screen.findByText("Ještě jednou");
     await user.clear(field);
     await user.type(field, "two{Enter}");
-    expect(await screen.findByText(/Pořád to nesedí – můžeš pokračovat/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+    expect(await screen.findByText("Jdeme dál")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "calm", form: "next" });
+    expect(ring()).toBeNull(); // nothing moves on by itself after failed tries
+    expect(screen.getByRole("button", { name: "Další věta" })).toBeEnabled();
     expect(calls.filter((c) => c.url.endsWith("/repeat")).map((c) => c.body)).toEqual([
       { text: "one", target: TARGET },
       { text: "two", target: TARGET },
@@ -205,8 +229,9 @@ describe("the result screen", () => {
     expect(screen.queryByLabelText("Napiš tu větu")).not.toBeInTheDocument();
     // Identical to the answer: no "Řekni to takhle" either.
     expect(screen.queryByText("Řekni to takhle")).not.toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "done", word: "Sedí", form: "next", label: "Další věta" });
     await act(async () => vi.advanceTimersByTime(200));
-    expect(screen.getByText(/Za chvilku další věta/)).toBeInTheDocument();
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${CLEAN_ADVANCE_MS}ms`);
     await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS - 100));
     expect(props.onNext).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(200));
@@ -234,8 +259,9 @@ describe("the result screen", () => {
     const props = renderDrill();
     await typeAnswer("We won't make it by Friday.");
     await act(async () => vi.advanceTimersByTime(200));
+    expect(ring()).not.toBeNull();
     fireEvent.pointerDown(document.body);
-    expect(screen.queryByText(/Za chvilku další věta/)).not.toBeInTheDocument();
+    expect(ring()).toBeNull();
     await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
     expect(props.onNext).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { code: "Space", key: " " });
@@ -248,9 +274,27 @@ describe("the result screen", () => {
     const props = renderDrill();
     await typeAnswer("We won't make it by Friday.");
     await act(async () => vi.advanceTimersByTime(200));
-    fireEvent.click(screen.getByRole("button", { name: "Podrobnosti" }));
+    openDetails();
+    expect(ring()).toBeNull();
     await act(async () => vi.advanceTimersByTime(CLEAN_ADVANCE_MS * 2));
     expect(props.onNext).not.toHaveBeenCalled();
+  });
+
+  it("Podrobnosti is a dialog: Esc closes it and the focus returns to the trigger", async () => {
+    mockFetch({ "/api/attempts": () => result() });
+    const props = renderDrill();
+    await typeAnswer();
+    const trigger = await screen.findByRole("button", { name: "Podrobnosti" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Podrobnosti" });
+    expect(screen.getByRole("button", { name: "Zavřít podrobnosti" })).toHaveFocus();
+    expect(dialog).toContainElement(screen.getByRole("button", { name: "Nesouhlasím" }));
+    // Space inside the sheet does not move on behind it.
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    expect(props.onNext).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it("Enter outside a text field is the main action too", async () => {
@@ -273,10 +317,15 @@ describe("the result screen", () => {
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     expect(await screen.findByText("Hodnocení se nepovedlo")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Zkusit ohodnotit znovu" }));
+    expect(zone()).toMatchObject({ shape: "trouble", word: "Hodnocení selhalo", form: "next" });
+    await user.click(screen.getByRole("button", { name: "Zkusit znovu" }));
     expect(await screen.findByText("Splněno")).toBeInTheDocument();
+    openDetails();
     await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Druhý názor sedí.")).toBeInTheDocument();
+    // The sheet closes so the verdict is seen drawn again; inside, the link is spent.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    openDetails();
     expect(screen.getByRole("button", { name: "Posouzeno znovu" })).toBeDisabled();
   });
 });
@@ -291,12 +340,14 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
     expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Další věta" })).toBeDisabled();
+    openDetails();
     await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Druhý názor: v pořádku.")).toBeInTheDocument();
     expect(screen.getByText("Splněno")).toBeInTheDocument();
+    expect(document.querySelector("[data-mark]")).toHaveAttribute("data-mark", "ok"); // the mark is drawn anew
     expect(screen.queryByLabelText("Napiš tu větu")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Další věta" })).toBeEnabled();
   });
 
   it("shows the second opinion's on-time verdict", async () => {
@@ -307,9 +358,10 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Nesouhlasím" }));
-    expect(await screen.findByText("Posouzeno znovu")).toBeInTheDocument();
-    expect(screen.getByText("· pomalu")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Podrobnosti" }));
+    await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
+    expect(await screen.findByText("Druhý názor (silnější model).")).toBeInTheDocument();
+    expect(screen.getByText("pomalu", { exact: false })).toHaveClass("text-slow");
   });
 
   it("a second opinion that fails makes the repeat mandatory", async () => {
@@ -320,12 +372,13 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
-    expect(await screen.findByRole("button", { name: "Další věta →" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Další věta" })).toBeEnabled();
+    openDetails();
     await user.click(screen.getByRole("button", { name: "Nesouhlasím" }));
     expect(await screen.findByText("Nesplněno")).toBeInTheDocument();
     expect(screen.getByText("Řekni to takhle")).toBeInTheDocument();
     expect(screen.getByLabelText("Napiš tu větu")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Další věta" })).toBeDisabled();
   });
 
   it("a refused retry of the grading (e.g. daily cap) is shown, not swallowed", async () => {
@@ -336,9 +389,9 @@ describe("after Nesouhlasím (regression: the old verdict kept driving the scree
     renderDrill();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Tvoje odpověď anglicky"), "We won't make it{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Zkusit ohodnotit znovu" }));
+    await user.click(await screen.findByRole("button", { name: "Zkusit znovu" }));
     expect(await screen.findByText(/Denní limit hodnocení/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Zkusit ohodnotit znovu" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeEnabled();
   });
 });
 
@@ -364,12 +417,14 @@ describe("voice", () => {
     mockFetch({});
     const recorder = fakeRecorder();
     renderDrill({ inputMode: "voice", recorder, item: item({ mode: "quick_answer", prompt: "What did you work on yesterday?" }) });
-    expect(await screen.findByText("Poslouchej otázku…")).toBeInTheDocument();
+    expect(await screen.findByText("Poslouchej…")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "reading", form: "skip", label: "Přeskočit čtení" });
     expect(recorder.start).not.toHaveBeenCalled();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Přeskočit čtení otázky" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Přeskočit čtení" }));
     await waitFor(() => expect(recorder.start).toHaveBeenCalled());
     expect(await screen.findByRole("button", { name: "Ukončit nahrávání" })).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "recording", word: "Mluv", form: "stop" });
   });
 
   it("hands-free: verdict tone → target read aloud → beep → the repeat ends on a pause → match → next item", async () => {
@@ -385,18 +440,22 @@ describe("voice", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     expect(await screen.findByText("Splněno")).toBeInTheDocument();
 
-    // The target is read aloud, then the repeat records by itself.
+    // The target is read aloud (the dot runs, the underline grows), then the repeat records by itself.
     await waitFor(() => expect(speech.spoken.map((u) => u.text)).toEqual([TARGET]));
-    expect(screen.getByText("Poslouchej…")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "reading", word: "Poslouchej…", form: "skip", label: "Nahrát hned" });
+    expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "playing");
     expect(recorder.start).toHaveBeenCalledTimes(1);
     act(() => speech.finishAll());
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
     expect(recorder.lastStartOptions?.onSpeechEnd).toBeTypeOf("function");
-    expect(await screen.findByText(/Až domluvíš, nahrávání skončí samo/)).toBeInTheDocument();
+    await waitFor(() => expect(zone()).toMatchObject({ shape: "recording", word: "Teď ty", form: "stop" }));
+    expect(screen.getByTestId("target-sentence")).toHaveAttribute("data-state", "idle");
 
     // A pause after speaking ends it; the transcript matches the target.
     act(() => recorder.speechEnd("speech_end"));
-    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
+    expect(await screen.findByText("Sedí")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "done", form: "next" });
+    expect(ring()!.style.getPropertyValue("--ring-ms")).toBe(`${REPEAT_ADVANCE_MS}ms`);
     expect(calls.find((c) => c.url.endsWith("/repeat"))?.body).toEqual({ text: TARGET, target: TARGET });
     await waitFor(() => expect(props.onNext).toHaveBeenCalledTimes(1), { timeout: REPEAT_ADVANCE_MS + 1500 });
 
@@ -441,17 +500,21 @@ describe("voice", () => {
     act(() => speech.finishAll());
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
     act(() => recorder.speechEnd());
-    expect(await screen.findByText(/Ještě to nesedí/)).toBeInTheDocument();
+    expect(await screen.findByText("Ještě jednou")).toBeInTheDocument();
     expect(screen.getByText(/Slyšel jsem: „nope“/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+    expect(zone()).toMatchObject({ shape: "trouble", form: "record" });
+    expect(screen.queryByRole("button", { name: "Další věta" })).not.toBeInTheDocument();
 
     // Second try: read again, record again, by itself.
     await waitFor(() => expect(speech.spoken).toHaveLength(1), { timeout: 2000 });
     act(() => speech.finishAll());
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
     act(() => recorder.speechEnd());
-    expect(await screen.findByText(/Pořád to nesedí – můžeš pokračovat/)).toBeInTheDocument();
-    const next = screen.getByRole("button", { name: "Další věta →" });
+    expect(await screen.findByText("Jdeme dál")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "calm", form: "next" });
+    expect(ring()).toBeNull();
+    expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument(); // a link beside the button
+    const next = screen.getByRole("button", { name: "Další věta" });
     expect(next).toBeEnabled();
     await new Promise((r) => setTimeout(r, 900));
     expect(recorder.start).toHaveBeenCalledTimes(3); // no third automatic try
@@ -460,19 +523,39 @@ describe("voice", () => {
     expect(props.onNext).toHaveBeenCalledTimes(1);
   });
 
-  it("nothing said on the repeat: says so, counts no try and waits", async () => {
-    voiceRoutes();
+  it("a repeat is always transcribed; an empty transcript says so, counts no try and waits", async () => {
+    const { calls } = voiceRoutes(); // the repeat's transcript is empty
     const recorder = fakeRecorder();
     renderDrill({ inputMode: "voice", recorder });
     fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2)); // no speech synthesis in jsdom: straight to recording
-    act(() => recorder.speechEnd("no_speech"));
-    expect(await screen.findByText("Nic jsem neslyšel. Zkus to znovu.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeDisabled();
+    // However the recording ended (the detector never decides that nobody spoke), it goes to the transcriber.
+    act(() => recorder.speechEnd("speech_end"));
+    expect(await screen.findByText("Nic jsem neslyšel")).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === "/api/transcribe")).toHaveLength(2);
+    expect(calls.some((c) => c.url.endsWith("/repeat"))).toBe(false);
+    expect(zone()).toMatchObject({ shape: "trouble", form: "record", label: "Zkusit znovu" });
     await new Promise((r) => setTimeout(r, 700));
-    expect(recorder.start).toHaveBeenCalledTimes(2);
+    expect(recorder.start).toHaveBeenCalledTimes(2); // no automatic retry
     fireEvent.keyDown(document.body, { code: "Space", key: " " });
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
+  });
+
+  it("empty transcripts never block: there is always a way on, and they count no tries", async () => {
+    voiceRoutes({ repeats: ["", ""] });
+    const recorder = fakeRecorder();
+    const props = renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    for (let i = 2; i <= 4; i++) {
+      await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(i));
+      act(() => recorder.speechEnd("speech_end"));
+      expect(await screen.findByText("Nic jsem neslyšel")).toBeInTheDocument();
+      // Three empty ones in a row and still "Zkusit znovu", not "Jdeme dál": no try was used up.
+      if (i < 4) fireEvent.click(screen.getByRole("button", { name: "Zkusit znovu" }));
+    }
+    expect(screen.queryByText("Jdeme dál")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Přeskočit" }));
+    expect(props.onNext).toHaveBeenCalledTimes(1);
   });
 
   it("with automatic reading and recording off, the repeat waits for the button or Space", async () => {
@@ -483,13 +566,14 @@ describe("voice", () => {
     renderDrill({ inputMode: "voice", recorder });
     fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     expect(await screen.findByRole("button", { name: "Nahrát" })).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "calm", word: "Teď ty", form: "record" });
     await new Promise((r) => setTimeout(r, 500));
     expect(speech.spoken).toHaveLength(0);
     expect(recorder.start).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(document.body, { code: "Space", key: " " });
-    await screen.findByRole("button", { name: "Hotovo ■" });
+    await screen.findByRole("button", { name: "Ukončit nahrávání" });
     fireEvent.keyDown(document.body, { code: "Space", key: " " }); // Space ends the repeat by hand
-    expect(await screen.findByText("✓ Sedí.")).toBeInTheDocument();
+    expect(await screen.findByText("Sedí")).toBeInTheDocument();
   });
 
   it("the play button reads the target again", async () => {
@@ -523,8 +607,9 @@ describe("voice", () => {
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(1));
     recorder.start.mockRejectedValueOnce(new Error("NotAllowedError")); // the automatic repeat
     fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
-    expect(await screen.findByText(/Mikrofon se nepodařilo spustit/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
+    expect(await screen.findByText("Mikrofon nejede")).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "trouble", form: "next" });
+    expect(screen.getByRole("button", { name: "Další věta" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Zkusit znovu" })).toBeInTheDocument();
   });
 
@@ -537,9 +622,10 @@ describe("voice", () => {
     renderDrill({ inputMode: "voice" });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
-    await user.click(await screen.findByRole("button", { name: "Tohle jsem neřekl" }));
+    await user.click(await screen.findByRole("button", { name: "Podrobnosti" }));
+    await user.click(screen.getByRole("button", { name: "Tohle jsem neřekl" }));
     expect(await screen.findByText(/Vyřazení se nepovedlo: db down/)).toBeInTheDocument();
-    expect(screen.queryByText(/Pokus je vyřazený ze statistik/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Vyřazeno")).not.toBeInTheDocument();
   });
 
   it("stops a forgotten recording after the limit and says so", async () => {
@@ -552,7 +638,7 @@ describe("voice", () => {
     renderDrill({ inputMode: "voice", recorder });
     await act(async () => {});
     expect(recorder.start).toHaveBeenCalled();
-    expect(screen.getByText(/Poslouchám/)).toBeInTheDocument();
+    expect(screen.getByText("Mluv")).toBeInTheDocument();
     await act(async () => {
       vi.advanceTimersByTime(MAX_RECORDING_MS - 1000);
     });
@@ -578,6 +664,7 @@ describe("voice", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     expect(await screen.findByText(/Nic jsem neslyšel/)).toBeInTheDocument();
+    expect(zone()).toMatchObject({ shape: "trouble", form: "record", label: "Nahrát znovu" });
     await user.click(screen.getByRole("button", { name: "Nahrát znovu" }));
     await user.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     await screen.findByText("Splněno");
@@ -587,20 +674,40 @@ describe("voice", () => {
     expect(screen.getByText("Opakovaný pokus: rychlost se do statistik nepočítá.")).toBeInTheDocument();
   });
 
-  it("Tohle jsem neřekl stops the repeat, excludes the attempt and offers to record again", async () => {
+  it("Tohle jsem neřekl stops the repeat, excludes the attempt; you go on or record again", async () => {
     const { calls } = voiceRoutes();
     const recorder = fakeRecorder();
-    renderDrill({ inputMode: "voice", recorder });
+    const onOutcome = vi.fn();
+    const props = renderDrill({ inputMode: "voice", recorder, onOutcome });
     fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2)); // the repeat is recording
+    expect(onOutcome).toHaveBeenLastCalledWith("ok");
+    openDetails();
     fireEvent.click(screen.getByRole("button", { name: "Tohle jsem neřekl" }));
     expect(recorder.cancel).toHaveBeenCalled();
-    expect(await screen.findByText(/Pokus je vyřazený ze statistik/)).toBeInTheDocument();
+    expect(await screen.findByText("Vyřazeno")).toBeInTheDocument();
+    expect(document.querySelector("[data-mark]")).toBeNull();
+    expect(onOutcome).toHaveBeenLastCalledWith("excluded"); // the progress segment turns grey
     expect(calls.some((c) => c.url === "/api/attempts/att-1/exclude")).toBe(true);
-    // Excluded attempts don't block moving on; Space records the item again.
-    expect(screen.getByRole("button", { name: "Další věta →" })).toBeEnabled();
-    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    expect(zone()).toMatchObject({ form: "next" });
+    // "Nahrát znovu" records the item again; Space goes on.
+    fireEvent.click(screen.getByRole("button", { name: "Nahrát znovu" }));
     await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(3));
+    expect(onOutcome).toHaveBeenLastCalledWith(null);
+    expect(props.onNext).not.toHaveBeenCalled();
+  });
+
+  it("Space after Tohle jsem neřekl moves on", async () => {
+    voiceRoutes();
+    const recorder = fakeRecorder();
+    const props = renderDrill({ inputMode: "voice", recorder });
+    fireEvent.click(await screen.findByRole("button", { name: "Ukončit nahrávání" }));
+    await waitFor(() => expect(recorder.start).toHaveBeenCalledTimes(2));
+    openDetails();
+    fireEvent.click(screen.getByRole("button", { name: "Tohle jsem neřekl" }));
+    await screen.findByText("Vyřazeno");
+    fireEvent.keyDown(document.body, { code: "Space", key: " " });
+    expect(props.onNext).toHaveBeenCalledTimes(1);
   });
 
   it("Space finishes the recording", async () => {
@@ -610,6 +717,16 @@ describe("voice", () => {
     await screen.findByRole("button", { name: "Ukončit nahrávání" });
     fireEvent.keyDown(window, { code: "Space" });
     await waitFor(() => expect(recorder.stop).toHaveBeenCalled());
+  });
+
+  it("the header: one row with the end button, the progress with results and the time", async () => {
+    mockFetch({});
+    renderDrill({ inputMode: "voice", index: 2, total: 5, results: ["ok", "slow"] });
+    expect(screen.getByRole("button", { name: "Ukončit trénink" })).toBeInTheDocument();
+    const bar = screen.getByRole("img", { name: "Věta 3 z 5" });
+    expect([...bar.children].map((c) => c.getAttribute("data-seg"))).toEqual(["ok", "slow", "current", "todo", "todo"]);
+    expect(screen.getByText("4:59")).toBeInTheDocument();
+    expect(screen.queryByText(/ze 5/)).not.toBeInTheDocument();
   });
 
   it("the sound toggle in the header is remembered", async () => {

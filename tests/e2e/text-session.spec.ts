@@ -17,9 +17,12 @@ for (const mode of ["Bleskový překlad", "Rychlá odpověď"] as const) {
         // Opening the details stops the automatic move: this item is finished by hand.
         await page.getByRole("button", { name: "Podrobnosti" }).click();
         await expect(page.getByText("Jak by to řekl kolega · příklad")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
         await page.getByLabel("Napiš tu větu").click();
         await repeatText(page);
-        await expect(page.getByText("✓ Sedí.")).toBeVisible();
+        await expect(page.getByText("Sedí", { exact: true })).toBeVisible();
+        await expect(page.getByTestId("countdown-ring")).toHaveCount(0); // stays: no countdown
         await page.waitForTimeout(1500);
         expect(await itemNumber(page)).toBe(n); // stayed
         done = await next(page, n, { click: true });
@@ -31,9 +34,12 @@ for (const mode of ["Bleskový překlad", "Rychlá odpověď"] as const) {
       answered++;
     }
     expect(done).toBe(true);
+    // One drawn mark per sentence.
+    await expect(page.getByRole("img", { name: /^Věty po řadě/ }).locator("[data-mark]")).toHaveCount(answered);
+    await page.getByRole("button", { name: /Vrátí se příště|Podrobnosti/ }).click();
     await expect(page.getByText(new RegExp(`splněno ${answered} z ${answered}`, "i"))).toBeVisible();
-    await expect(page.getByText("Rychlost se počítá jen u splněných odpovědí na nové věty.")).toBeVisible();
-    await page.getByRole("button", { name: "Zpět na přehled" }).click();
+    await expect(page.getByText(/Rychlost se počítá jen u splněných odpovědí na nové věty\./)).toBeVisible();
+    await page.getByRole("button", { name: "Hotovo" }).click();
     await expect(page.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeVisible();
   });
 }
@@ -44,8 +50,8 @@ test("a correct, natural answer skips the repeat and moves on by itself", async 
   await answerText(page, items[0].reference_answers[0]);
   await expect(page.getByText("Splněno", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Napiš tu větu")).toHaveCount(0);
-  await expect(page.getByText(/Za chvilku další věta/)).toBeVisible();
-  await expect(page.getByText(/^2 ze \d+ · zbývá/)).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId("countdown-ring")).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Věta 2 z \d+$/ })).toBeVisible({ timeout: 5_000 });
 });
 
 test("Space and Enter are the main action on the result screen", async ({ page }) => {
@@ -56,11 +62,11 @@ test("Space and Enter are the main action on the result screen", async ({ page }
   await expect(field).toBeFocused();
   await page.keyboard.type("nope");
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/Ještě to nesedí/)).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Ještě jednou");
   await field.fill("still nope");
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/Pořád to nesedí – můžeš pokračovat/)).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Jdeme dál");
   await field.blur();
   await page.keyboard.press("Space");
-  await expect(page.getByText(/^2 ze \d+ · zbývá/)).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Věta 2 z \d+$/ })).toBeVisible();
 });

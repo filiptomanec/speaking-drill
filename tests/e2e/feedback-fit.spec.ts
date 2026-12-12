@@ -54,7 +54,8 @@ async function expectFitsScreen(page: Page) {
     const text: DOMRect[] = [];
     const walker = document.createTreeWalker(said!, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (n.parentElement?.closest("rt")) continue;
+      // Ruby text itself, and words only a screen reader gets ("přeškrtnuto:"), are not in the way.
+      if (n.parentElement?.closest("rt, .sr-only")) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       text.push(...range.getClientRects());
@@ -86,7 +87,7 @@ for (const phone of PHONES) {
     await page.addInitScript(() => localStorage.setItem("drill-settings-v1", JSON.stringify({ sounds: false, autoPlayTarget: false, autoRecordRepeat: false })));
     const items = await startSession(page, { mode: "Rychlá odpověď", input: voice ? "Hlas" : "Text" });
     if (voice) {
-      await expect(page.getByText(/Poslouchám/)).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("button", { name: "Ukončit nahrávání" })).toBeVisible({ timeout: 30_000 });
       await page.waitForTimeout(800);
       await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
     } else {
@@ -100,6 +101,7 @@ for (const phone of PHONES) {
     await expect(page.getByText(items[0].prompt)).toBeVisible();
     await expect(page.getByText("Zapamatuj si")).toHaveCount(0);
     await expect(page.getByText(/první slovo|první úhoz/)).toHaveCount(0);
+    if (process.env.FIT_SHOTS) await page.waitForTimeout(1600); // strikes and fixes drawn
     if (process.env.FIT_SHOTS) await page.screenshot({ path: `${process.env.FIT_SHOTS}/${browserName}-${phone.width}x${phone.height}.png`, fullPage: false });
     await expectFitsScreen(page);
   });

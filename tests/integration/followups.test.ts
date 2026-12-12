@@ -135,6 +135,8 @@ describe("POST /api/sessions/[id]/finish", () => {
     expect(r.json).toMatchObject({ attempts: 3, excluded: 1, passed: 2, passedOnTime: 1, newItems: 3, newPassedOnTime: 1, latencyN: 2, wpmN: 0 });
     expect(r.json.medianLatencyMs).toBe((fastTyping.firstKeyMs + slowTyping.firstKeyMs) / 2);
     expect((r.json.toReview as unknown as unknown[]).length).toBe(2);
+    // One mark per answer in order, for the summary's row of marks.
+    expect(r.json.marks).toEqual(["ok", "slow", "fail", "excluded"]);
     const [row] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, s.id));
     expect(row.ended_at).toBeInstanceOf(Date);
     expect(row.summary).toMatchObject({ attempts: 3 });
@@ -148,6 +150,10 @@ describe("POST /api/sessions/[id]/finish", () => {
     await submit(s.id, list[8].id, LONG_ANSWER, fastTyping); // new item
     const r = await call(finish, { params: { id: s.id } });
     expect(r.json).toMatchObject({ attempts: 2, newItems: 1, latencyN: 1, medianLatencyMs: fastTyping.firstKeyMs });
+    // Compared with the previous finished session of the same kind (the one above).
+    expect(r.json.previous).toEqual({ medianLatencyMs: (fastTyping.firstKeyMs + slowTyping.firstKeyMs) / 2, medianWpm: null, medianMsPerRefWord: expect.any(Number) });
+    const [row] = await db.select().from(schema.sessions).where(eq(schema.sessions.id, s.id));
+    expect(row.summary).not.toHaveProperty("previous");
   });
 
   it("the home page sees the finished session and the review queue", async () => {

@@ -9,7 +9,7 @@ test("a full spoken session: record → grade → target read aloud → repeat r
   let done = false;
   while (!done && answered < 15) {
     const n = await itemNumber(page);
-    await expect(page.getByText(/Poslouchám/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Ukončit nahrávání" })).toBeVisible();
     await page.waitForTimeout(1500);
     await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
     await expect(verdict(page)).toBeVisible({ timeout: 20_000 });
@@ -19,10 +19,11 @@ test("a full spoken session: record → grade → target read aloud → repeat r
       await page.getByRole("button", { name: "Podrobnosti" }).click();
       await expect(page.getByText(/první slovo -?\d+,\d s/)).toBeVisible();
       await expect(page.getByText(/výplně 1/)).toBeVisible(); // the "um" in the fake transcript
+      await page.getByRole("button", { name: "Zavřít podrobnosti" }).click();
       await page.getByRole("button", { name: "Nahrát" }).click();
       await page.waitForTimeout(1200);
-      await page.getByRole("button", { name: "Hotovo ■" }).click();
-      await expect(page.getByText("✓ Sedí.")).toBeVisible();
+      await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
+      await expect(page.getByText("Sedí", { exact: true })).toBeVisible();
       done = await next(page, n, { click: true });
     } else {
       await repeatVoice(page);
@@ -31,7 +32,7 @@ test("a full spoken session: record → grade → target read aloud → repeat r
     answered++;
   }
   expect(done).toBe(true);
-  await expect(page.getByText(/Tempo · medián/)).toBeVisible();
+  await expect(page.getByText("Tempo", { exact: true })).toBeVisible();
 });
 
 test("the repeat ends by itself after a pause (fake mic: one sentence, then silence)", async ({ page }) => {
@@ -42,18 +43,19 @@ test("the repeat ends by itself after a pause (fake mic: one sentence, then sile
   await page.getByRole("button", { name: "Ukončit nahrávání" }).click();
   await expect(verdict(page)).toBeVisible({ timeout: 20_000 });
   // Recording starts on its own; the sentence lasts ~3.9 s, then ~1.2 s of quiet ends it.
-  await expect(page.getByRole("button", { name: "Hotovo ■" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ukončit nahrávání" })).toBeVisible();
+  await expect(page.locator("[data-testid=ink-line]")).toHaveAttribute("data-shape", "recording");
   const checked = await page.waitForResponse((r) => r.url().endsWith("/repeat"), { timeout: 15_000 });
   expect(((await checked.json()) as { passed: boolean }).passed).toBe(true);
-  await expect(page.getByText(/^2 ze \d+ · zbývá/)).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole("img", { name: /^Věta 2 z \d+$/ })).toBeVisible({ timeout: 5_000 });
 });
 
 test("a quick-answer question is read aloud, then recording starts", async ({ page }) => {
   await startSession(page, { mode: "Rychlá odpověď", input: "Hlas" });
   // Speech synthesis may or may not be audible in headless Chromium; either way recording follows.
-  await expect(page.getByText(/Poslouchám/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Ukončit nahrávání" })).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Space");
   await expect(verdict(page)).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Ukončit" }).click();
+  await page.getByRole("button", { name: "Ukončit trénink" }).click();
   await expect(page.getByRole("heading", { name: /správně a včas/ })).toBeVisible();
 });

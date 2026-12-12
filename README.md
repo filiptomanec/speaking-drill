@@ -11,25 +11,32 @@ Osobní PWA pro trénink mluvené angličtiny: rychlá odpověď na otázku a bl
 
 ## Jak probíhá trénink
 
+Vzhled „Tah perem“: papír, inkoust a jedna modrá. Hýbe se jen inkoust: čára dole, přeškrtnutí, podtržení a značka verdiktu.
+
+- **Spodní zóna je na všech obrazovkách tréninku stejná:** jedno slovo stavu („Poslouchej…“, „Mluv“, „Hodnotím…“, „Teď ty“, „Sedí“), inkoustová čára a jedno velké tlačítko. Čára ukazuje, co se děje: při čtení po ní běží tečka, při nahrávání kreslí hlas, při hodnocení se posouvá čárkovaná, po úspěchu udělá oblouk, při potížích se zlomí. Tlačítko mění tvar (přeskočit, zastavit, čekat, nahrát, dál). Když přejde na další větu samo, ukazuje to kruh odpočtu kolem tlačítka.
+- **Hlavička:** zavřít, průběh po větách (každý dílek si nese výsledek dané věty), zbývající čas, zvuk.
 - **Po odpovědi** se výchozí zpětná vazba vejde na jednu obrazovku telefonu. Obsahuje:
   - původní větu nebo otázku drobným písmem;
-  - verdikt (Splněno / Nesplněno, případně „pomalu“) a nejvýš jeden krátký řádek, když nesedí význam;
+  - kreslenou značku a verdikt (Splněno / Nesplněno, případně okrové „pomalu“) a nejvýš jeden krátký řádek, když nesedí význam;
   - jeho větu s nejvýš dvěma přeškrtnutými chybami (krátká oprava je nad slovem, dlouhou ukáže až cílová věta);
-  - jednu cílovou větu „Řekni to takhle“;
-  - akce.
+  - jednu cílovou větu „Řekni to takhle“, která se při přehrávání podtrhává;
+  - „Podrobnosti“ vlevo od hlavního tlačítka.
 
-  Tip „Zapamatuj si“, vysvětlení chyb, idiomatičtější verze, příklad kolegy a čísla o rychlosti jsou pod „Podrobnosti“.
+  Tip „Zapamatuj si“, vysvětlení chyb, idiomatičtější verze, příklad kolegy, čísla o rychlosti, „Nesouhlasím“ a „Tohle jsem neřekl“ jsou v panelu „Podrobnosti“ (na telefonu vyjede zespodu).
 - **Hlasový režim:** aplikace cílovou větu přečte, pípne a sama nahraje zopakování, které po krátké pauze ukončí. Po povedeném zopakování přejde asi za 1 s na další větu, po dvou nepovedených nabídne pokračovat.
 - **Hlavní odpověď** se ukončuje vždy ručně, protože pauzy na přemýšlení se měří.
 - **Správná a přirozená odpověď:** zopakování odpadá a další věta přijde sama asi za 2,5 s. Jakákoli interakce automatický přechod zastaví.
 - **Mezerník** (a Enter mimo psaní) je všude hlavní akce.
+- **Animace** nikdy nezdržují: nic nečeká, až doběhnou, a do měření času nezasahují. Při zapnutém „omezit pohyb“ v systému se nic nekreslí ani nesouvá, vše se jen krátce objeví.
 - **Zvuky** generuje Web Audio:
   - signál „mluv“;
   - cvaknutí při konci nahrávky;
   - tři tóny verdiktu;
-  - potvrzení zopakování.
+  - potvrzení zopakování;
+  - akord na konci session.
 
-  Vypínač je v hlavičce cvičení a pod „Zvuk a automatika“ na úvodní obrazovce, kde jde vypnout i automatické čtení a nahrávání. Délka signálu se do latence nepočítá.
+  Vypínač je v hlavičce cvičení a pod „Zvuk a automatika“ na úvodní obrazovce, kde jde vypnout i automatické čtení a nahrávání. Vypíná všechny zvuky i vibrace. Délka signálu se do latence nepočítá.
+- **Shrnutí** ukazuje skóre, řádek značek po větách a srovnání s minulou session stejného druhu (šipka ukazuje skutečný směr, zelená znamená zlepšení).
 
 ## Co musíš nastavit sám
 

@@ -6,7 +6,7 @@
 
 import { getSettings } from "./settings";
 
-export type Cue = "start" | "stop" | "pass" | "passSlow" | "fail" | "repeatOk";
+export type Cue = "start" | "stop" | "pass" | "passSlow" | "fail" | "repeatOk" | "done";
 
 type Note = { f: number; at: number; d: number; type?: OscillatorType; gain?: number; slideTo?: number };
 
@@ -29,6 +29,15 @@ const CUES: Record<Cue, { notes: Note[]; vibrate?: number | number[] }> = {
   },
   // Repeat matched: a short high blip.
   repeatOk: { notes: [{ f: 1318.5, at: 0, d: 0.09, gain: 0.16 }], vibrate: 15 },
+  // The session is over (summary): C5, E5, G5 rising.
+  done: {
+    notes: [
+      { f: 523.25, at: 0, d: 0.14 },
+      { f: 659.25, at: 0.12, d: 0.14 },
+      { f: 783.99, at: 0.24, d: 0.3 },
+    ],
+    vibrate: 30,
+  },
 };
 
 /** Length of a cue in ms (what a caller waits for before the next sound). */

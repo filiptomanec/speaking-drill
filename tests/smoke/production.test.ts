@@ -84,5 +84,8 @@ describe("production, signed in", () => {
     expect(body.gradingError).toBeNull();
     expect(body.passed).toBe(true);
     expect(body.grade.meaning).toMatch(/full|minor_shift/);
+    // grader-v3: one target sentence ("Řekni to takhle"), here his own (reference) sentence.
+    expect(body.grade.target_sentence.trim()).not.toBe("");
+    console.log("target:", body.grade.target_sentence);
   });
 });
