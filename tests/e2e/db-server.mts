@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as schema from "../../src/db/schema";
-import { FIXTURE_ATTEMPTS, wednesdayOf } from "./fixture-data";
+import { FIXTURE_ATTEMPTS, FOCUS_FIXTURE, FOCUS_WEEKS_AGO, wednesdayOf } from "./fixture-data";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.E2E_DB_PORT ?? 54329);
@@ -63,6 +63,37 @@ for (const [i, a] of FIXTURE_ATTEMPTS.entries()) {
       avoided_note_cs: "",
     },
     created_at: at,
+  });
+}
+
+// "Na co se zaměřit" history (see fixture-data.ts).
+for (const [i, [seedIndex, passed, errors, usedPhrase]] of FOCUS_FIXTURE.entries()) {
+  const when = new Date(wednesdayOf(FOCUS_WEEKS_AGO).getTime() - 3600000 + i * 60000);
+  const item = items[seedIndex];
+  const [s] = await db.insert(schema.sessions).values({ mode: item.mode, input_mode: "voice", planned_minutes: 5, started_at: when, ended_at: when }).returning();
+  await db.insert(schema.attempts).values({
+    session_id: s.id,
+    item_id: item.id,
+    mode: item.mode,
+    input_mode: "voice",
+    is_new_item: false, // keeps the weekly "new sentences" numbers of the other fixtures as they are
+    response_text: usedPhrase ? `So ${item.target_phrase} then.` : "Something else entirely.",
+    passed,
+    on_time: passed,
+    meaning: passed ? "full" : "wrong",
+    grader_model: "fixture",
+    grade: {
+      meaning: passed ? "full" : "wrong",
+      meaning_note_cs: "",
+      errors: errors.map((e) => ({ ...e, explanation_cs: `Vysvětlení: ${e.correction}.` })),
+      naturalness: "natural",
+      target_sentence: item.reference_answers[0],
+      natural_idiomatic: item.reference_answers[0],
+      phrase_to_remember: { phrase: "", explanation_cs: "" },
+      avoided_hard_part: false,
+      avoided_note_cs: "",
+    },
+    created_at: when,
   });
 }
 

@@ -17,7 +17,6 @@ test("speaking stats show the seeded history", async ({ page }) => {
   await expect(row).toContainText(`${EXPECTED.voiceWeek.rate} ${EXPECTED.voiceWeek.n}`);
   await expect(row).toContainText(`${EXPECTED.voiceWeek.msPerWord} ${EXPECTED.voiceWeek.msPerWordN}`);
   await expect(row).toContainText(`${EXPECTED.voiceWeek.tempo} ${EXPECTED.voiceWeek.tempoN}`);
-  await expect(page.getByText(EXPECTED.voiceError, { exact: true })).toBeVisible();
 });
 
 test("writing stats are separate", async ({ page }) => {

@@ -1,13 +1,19 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { Suspense } from "react";
+import { FocusSection } from "@/components/focus-section";
 import { Delta, RollingNumber } from "@/components/ink";
 import { LogoutButton } from "@/components/logout-button";
 import { SegmentedLinks } from "@/components/segmented";
 import { WeekChart } from "@/components/week-chart";
-import { dayLabel, ERROR_LABELS, formatPct, formatSeconds, topErrors, type WeekStat, weeklyStats } from "@/lib/stats";
-import { daysAgo, loadStatAttempts } from "@/lib/server/stats-data";
+import { dayLabel, formatPct, formatSeconds, type WeekStat, weeklyStats } from "@/lib/stats";
+import { loadFocus, loadStatAttempts } from "@/lib/server/stats-data";
+import { runFocusInsight } from "@/lib/server/focus";
+import { fakesEnabled } from "@/lib/test-mode";
 
 export const metadata: Metadata = { title: "Statistiky · Speaking Drill" };
+// The AI rundown of "Na co se zaměřit" runs after the response (about 20–40 s).
+export const maxDuration = 120;
 
 export default function StatsPage(props: PageProps<"/stats">) {
   return (
@@ -18,22 +24,18 @@ export default function StatsPage(props: PageProps<"/stats">) {
 }
 
 async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["searchParams"] }) {
-  const input = (await searchParams).input === "text" ? "text" : "voice";
+  const params = await searchParams;
+  const input = params.input === "text" ? "text" : "voice";
+  // Local tests only: look at "Na co se zaměřit" as of a fixed moment (seeded history).
+  const focusNow = fakesEnabled() && typeof params.now === "string" && !Number.isNaN(Date.parse(params.now)) ? new Date(params.now) : undefined;
   const attempts = await loadStatAttempts(9);
   const weeks = weeklyStats(attempts, input, 8);
   const cur = weeks[weeks.length - 1];
   const prev = weeks[weeks.length - 2];
-  const since = daysAgo(28);
-  const top = topErrors(
-    attempts.filter((a) => a.input_mode === input),
-    since,
-    4,
-  );
   const latencyLabel = input === "voice" ? "Do prvního slova" : "Do první klávesy";
 
   const diff = (a: number | null, b: number | null) => (a != null && b != null ? a - b : null);
   const ratePts = cur.rate != null && prev.rate != null ? Math.round(cur.rate * 100) - Math.round(prev.rate * 100) : null;
-  const maxErr = Math.max(1, ...top.errors.map(([, n]) => n));
 
   return (
     <div className="flex flex-col pt-5 sm:pt-12">
@@ -65,6 +67,10 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
         <WeekChart weeks={weeks} labels />
       </section>
 
+      <Suspense fallback={<p className="mt-7 font-serif text-[24px] text-faint">Na co se zaměřit…</p>}>
+        <Focus input={input} now={focusNow} />
+      </Suspense>
+
       <section className="anim-up mt-6 grid grid-cols-3 gap-3.5">
         <Tile
           label={input === "voice" ? "Do 1. slova" : "Do 1. klávesy"}
@@ -87,26 +93,6 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
         )}
       </section>
       <p className="mt-2 text-xs text-muted">Medián splněných odpovědí na nové věty · tempo ve slovech za minutu · šipka proti minulému týdnu</p>
-
-      <section className="anim-up mt-7">
-        <p className="cap mb-2">Nejčastější chyby · 4 týdny</p>
-        {top.errors.length === 0 ? (
-          <p className="text-sm text-muted">Zatím nic k zobrazení.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {top.errors.map(([cat, n]) => (
-              <li key={cat} className="flex items-center gap-2.5">
-                <span className="w-[110px] flex-none font-serif text-[17px]">{ERROR_LABELS[cat] ?? cat}</span>
-                <span className="min-w-0 flex-1">
-                  <i aria-hidden="true" className="bar-grow block h-[3px] bg-ink" style={{ width: `${(n / maxErr) * 100}%` }} />
-                </span>
-                <span className="w-10 flex-none text-right text-[13px] text-muted">{n}×</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {top.avoided > 0 && <p className="mt-2 text-[13px] text-muted">Obešel jsi těžkou část: {top.avoided}×</p>}
-      </section>
 
       <details className="group mt-7 border-y border-line">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-[15px] [&::-webkit-details-marker]:hidden">
@@ -156,6 +142,12 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
       </div>
     </div>
   );
+}
+
+async function Focus({ input, now }: { input: "voice" | "text"; now?: Date }) {
+  const { view, refresh, now: at } = await loadFocus(input, now);
+  if (refresh) after(() => runFocusInsight(input, at));
+  return <FocusSection view={view} input={input} />;
 }
 
 function weekLabel(w: WeekStat) {

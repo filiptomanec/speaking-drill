@@ -20,6 +20,14 @@ export function daysAgo(days: number) {
   return new Date(Date.now() - days * 86400000);
 }
 
+/** "Na co se zaměřit" for the stats page; a new AI run (if due) starts after the response. */
+export async function loadFocus(inputMode: "voice" | "text", fixedNow?: Date) {
+  await requirePageOwner(); // reads the clock only after this (io())
+  const now = fixedNow ?? new Date();
+  const { loadFocusView } = await import("./focus");
+  return { ...(await loadFocusView(inputMode, now)), now };
+}
+
 /** Attempts from the last `weeks` weeks. */
 export async function loadStatAttempts(weeks = 9): Promise<StatAttempt[]> {
   await requirePageOwner();

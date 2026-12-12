@@ -166,6 +166,8 @@ export function Drill(props: {
   onEnd: () => void;
   /** An earlier sentence is on screen above this one: everything here rests. */
   reviewing?: boolean;
+  /** A "Procvičit" set: its topic is shown over the prompt. */
+  practiceLabel?: string;
   /** Earlier sentences that can be looked at (their indices). */
   reviewable?: number[];
   onReview?: (index: number) => void;
@@ -497,6 +499,7 @@ export function Drill(props: {
               onSkip={skip}
               onSubmitText={(text, typing) => submitAttempt({ text, typing })}
               onRetry={retryItem}
+              practiceLabel={props.practiceLabel}
             />
           )}
         </main>
@@ -648,6 +651,7 @@ function PromptView(props: {
   onSubmitText: (text: string, typing: TypingData) => void;
   onRetry: () => void;
   voiceLoading?: boolean;
+  practiceLabel?: string;
 }) {
   const { item, phase } = props;
   const processing = phase.name === "transcribing" || phase.name === "grading";
@@ -719,7 +723,12 @@ function PromptView(props: {
 
   return (
     <div className="flex flex-1 flex-col">
-      <div className="anim-up mt-6 sm:mt-16">
+      {props.practiceLabel && (
+        <div className="mt-2 flex">
+          <PracticeChip label={props.practiceLabel} />
+        </div>
+      )}
+      <div className={`anim-up sm:mt-16 ${props.practiceLabel ? "mt-4" : "mt-6"}`}>
         <p className="cap mb-3.5">
           {item.mode === "translation" ? "Bleskový překlad" : "Rychlá odpověď"} · {situationName(item.situation)}
         </p>
@@ -1670,5 +1679,14 @@ export function ReviewView(props: {
         />
       </DetailsSheet>
     </div>
+  );
+}
+
+/** "Procvičuješ: by × until" – a practice set's topic. */
+export function PracticeChip({ label }: { label: string }) {
+  return (
+    <span className="anim-up inline-flex max-w-full self-start rounded-xl bg-accent-soft px-2.5 py-1 text-[12px] font-semibold text-accent">
+      <span className="truncate">Procvičuješ: {label}</span>
+    </span>
   );
 }

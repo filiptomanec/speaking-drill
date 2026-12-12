@@ -180,3 +180,33 @@ export const apiUsage = pgTable(
   },
   (t) => [primaryKey({ columns: [t.day, t.kind] })],
 );
+
+/**
+ * "Na co se zaměřit": what the AI made of a week of answers (topics with rules, a weekly
+ * summary), one row per run. Examples in `result` are copied from stored grades, never written
+ * by the model. `cost_usd` (from the real token usage) feeds the monthly cap.
+ */
+export const focusInsights = pgTable(
+  "focus_insights",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    input_mode: text("input_mode", { enum: ["voice", "text"] }).notNull(),
+    status: text("status", { enum: ["pending", "done", "failed"] }).notNull(),
+    created_at: ts("created_at").notNull().defaultNow(),
+    finished_at: ts("finished_at"),
+    window_from: ts("window_from").notNull(),
+    window_to: ts("window_to").notNull(),
+    /** Graded answers in the window when it ran. */
+    answer_count: integer("answer_count").notNull(),
+    /** All graded answers of this input mode when it ran (for "20 new since the last one"). */
+    total_answers: integer("total_answers").notNull(),
+    result: jsonb("result"),
+    model: text("model"),
+    prompt_version: text("prompt_version"),
+    input_tokens: integer("input_tokens"),
+    output_tokens: integer("output_tokens"),
+    cost_usd: doublePrecision("cost_usd").notNull().default(0),
+    error: text("error"),
+  },
+  (t) => [index("focus_insights_mode_created_idx").on(t.input_mode, t.created_at)],
+);

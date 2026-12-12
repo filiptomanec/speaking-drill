@@ -401,6 +401,25 @@ input:focus-visible {
   animation: growx 0.5s 0.4s ease-out both;
 }
 
+/* "Na co se zaměřit": the struck mistake, rows that open, the "writing" dash. */
+.focus-strike {
+  background: linear-gradient(var(--color-err), var(--color-err)) no-repeat 0 56% / 100% 1.5px;
+}
+.focus-reveal {
+  animation: fade 0.16s 0.04s ease-out both;
+}
+.focus-wait {
+  animation: focus-wait 1.6s ease-in-out infinite alternate;
+}
+@keyframes focus-wait {
+  from {
+    transform: translateX(-26px);
+  }
+  to {
+    transform: translateX(34px);
+  }
+}
+
 /* Reduced motion: entrances become short fades, loops stand still in a shape that still tells
    the state apart (still wave, dash in the middle, dot at the start), the ring shows full,
    numbers do not roll. Sounds stay. */
@@ -415,6 +434,8 @@ input:focus-visible {
   .anim-grow,
   .strike,
   .swap-out,
+  .focus-reveal,
+  .focus-wait,
   .bar-grow,
   .chart-line,
   .chart-point,

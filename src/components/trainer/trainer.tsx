@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
 import type { Outcome } from "@/components/ink";
 import { Segmented } from "@/components/segmented";
-import { type InputMode, type Mode, SESSION_MINUTES } from "@/lib/config";
+import { type InputMode, type Mode, SECONDS_PER_ITEM, SESSION_MINUTES } from "@/lib/config";
 import type { Item } from "@/lib/types";
-import { Drill, type ReviewRecord, ReviewView } from "./drill";
+import { Drill, PracticeChip, type ReviewRecord, ReviewView } from "./drill";
 import { Summary, type SessionSummary } from "./summary";
 import { updateSettings, useSettings } from "./settings";
 import { unlockAudio } from "./sounds";
@@ -34,7 +34,25 @@ type Running = {
   records: Record<number, ReviewRecord>;
   /** Set while he looks back: the session clock stands still. */
   pausedAt: number | null;
+  /** "Procvičit" from the stats page: the topic; the set has no time limit. */
+  practice?: string;
 };
+
+/** A "Procvičit" set from the stats page: /?practice=<topic>&items=<ids>&input=voice|text. */
+export type Practice = { label: string; itemIds: string[]; inputMode: InputMode };
+
+export function readPractice(search: string): Practice | null {
+  const q = new URLSearchParams(search);
+  const label = q.get("practice")?.trim();
+  const itemIds = (q.get("items") ?? "").split(",").filter((id) => /^[0-9a-f-]{36}$/i.test(id));
+  if (!label || itemIds.length === 0) return null;
+  return { label: label.slice(0, 60), itemIds: itemIds.slice(0, 16), inputMode: q.get("input") === "text" ? "text" : "voice" };
+}
+
+/** "1 věta", "3 věty", "8 vět". */
+export function sentencesLabel(n: number) {
+  return `${n} ${n === 1 ? "věta" : n >= 2 && n <= 4 ? "věty" : "vět"}`;
+}
 
 type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode };
 const PREFS_KEY = "drill-prefs-v1";
@@ -80,10 +98,18 @@ export function Trainer({
   const [now, setNow] = useState(0); // set when a session starts
   /** The earlier sentence being looked at (null: the current one is on screen). */
   const [review, setReview] = useState<number | null>(null);
+  const [practice, setPractice] = useState<Practice | null>(null);
 
-  // localStorage is only available after hydration.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => setPrefs(loadPrefs()), []);
+  // localStorage and the address are only available after hydration.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPrefs(loadPrefs());
+    setPractice(readPractice(window.location.search));
+  }, []);
+  function leavePractice() {
+    setPractice(null);
+    window.history.replaceState(null, "", window.location.pathname);
+  }
   const update = (p: Partial<Prefs>) =>
     setPrefs((cur) => {
       const next = { ...cur, ...p };
@@ -111,7 +137,7 @@ export function Trainer({
     };
   }, [running, summary]);
 
-  async function start(inputMode: InputMode = prefs.inputMode) {
+  async function start(inputMode: InputMode = practice?.inputMode ?? prefs.inputMode) {
     setError(null);
     setStarting(true);
     // iOS only plays sound started by a tap: unlock speech and Web Audio now.
@@ -128,23 +154,28 @@ export function Trainer({
       const res = await fetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: prefs.mode, inputMode, minutes: prefs.minutes }),
+        body: JSON.stringify(practice ? { itemIds: practice.itemIds, inputMode } : { mode: prefs.mode, inputMode, minutes: prefs.minutes }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error ?? `Chyba ${res.status}`);
       setNow(Date.now());
+      const items = json.items as Item[];
+      const practiceMinutes = Math.max(1, Math.ceil(items.reduce((s, i) => s + SECONDS_PER_ITEM[i.mode], 0) / 60));
       setRunning({
         sessionId: json.sessionId,
-        items: json.items,
+        items,
         index: 0,
-        endsAt: Date.now() + prefs.minutes * 60_000,
-        mode: prefs.mode,
+        // A practice set ends with its last sentence, not on time.
+        endsAt: practice ? Date.now() + 7 * 86400000 : Date.now() + prefs.minutes * 60_000,
+        mode: practice ? (json.mode as Mode) : prefs.mode,
         inputMode,
-        minutes: prefs.minutes,
+        minutes: practice ? practiceMinutes : prefs.minutes,
         results: [],
         records: {},
         pausedAt: null,
+        practice: practice?.label,
       });
+      if (practice) leavePractice();
     } catch (e) {
       recorder.release();
       setError(e instanceof Error ? e.message : String(e));
@@ -236,6 +267,7 @@ export function Trainer({
       .filter((i) => i < running.index)
       .sort((a, b) => a - b);
     const viewing = review !== null && running.records[review] ? review : null;
+    const clock = running.practice ? sentencesLabel(running.items.length - running.index) : formatLeft(left);
     return (
       <Overlay>
         {finishing ? (
@@ -250,13 +282,14 @@ export function Trainer({
               sessionId={running.sessionId}
               inputMode={running.inputMode}
               recorder={recorder}
-              timeLeft={formatLeft(left)}
+              timeLeft={clock}
               timeUp={left <= 0 || running.index + 1 >= running.items.length}
               results={running.results}
               nextItem={running.items[running.index + 1]}
               onOutcome={onOutcome}
               onNext={next}
               onEnd={finish}
+              practiceLabel={running.practice}
               reviewing={viewing !== null}
               reviewable={reviewable}
               onReview={openReview}
@@ -272,7 +305,7 @@ export function Trainer({
                 total={total}
                 results={running.results}
                 inputMode={running.inputMode}
-                timeLeft={formatLeft(left)}
+                timeLeft={clock}
                 reviewable={reviewable}
                 onPick={openReview}
                 onReturn={closeReview}
@@ -297,6 +330,47 @@ export function Trainer({
     <DueNote due={dueByMode?.[prefs.mode] ?? 0} />
   );
   const mode = MODES.find((m) => m.id === prefs.mode) ?? MODES[0];
+
+  if (practice) {
+    return (
+      <div className="flex flex-1 flex-col pt-6 sm:pt-12">
+        <section className="flex flex-1 flex-col sm:max-w-[560px]">
+          <PracticeChip label={practice.label} />
+          <h1 className="anim-up mt-3 font-serif text-[38px] leading-[1.08] sm:text-[54px]">Procvičit · {sentencesLabel(practice.itemIds.length)}</h1>
+          <p className="anim-up mt-2 text-[15px] text-muted">Nejdřív věty, kde se ti to stalo, pak další na stejné téma. Bez časového limitu.</p>
+          <div className="anim-up mt-5 flex flex-col gap-2">
+            <p id="seg-input-practice" className="cap">
+              Odpovídám
+            </p>
+            <Segmented
+              label="Odpovídám"
+              labelledBy="seg-input-practice"
+              options={[
+                { value: "voice" as const, label: "Hlasem" },
+                { value: "text" as const, label: "Textem" },
+              ]}
+              value={practice.inputMode}
+              onChange={(im) => setPractice({ ...practice, inputMode: im })}
+            />
+          </div>
+          {error && <p className="mt-4 text-sm text-bad">{error}</p>}
+          <div className="mt-auto flex flex-col gap-2 pt-6 sm:mt-6 sm:pt-0">
+            <button
+              type="button"
+              onClick={() => start()}
+              disabled={starting}
+              className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60 sm:w-[280px]"
+            >
+              {starting ? "Připravuji…" : `Začít · ${sentencesLabel(practice.itemIds.length)}`}
+            </button>
+            <button type="button" onClick={leavePractice} className="min-h-11 text-[14px] text-muted underline underline-offset-4 sm:w-[280px]">
+              Běžný trénink
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-1 flex-col pt-6 sm:flex-row sm:gap-20 sm:pt-12">
@@ -417,6 +491,7 @@ function DueNote({ due }: { due: number }) {
 
 /** The server sends a few spare items beyond what fits in the time; the bar shows the planned count. */
 function estimateTotal(r: Running) {
+  if (r.practice) return r.items.length; // a practice set has no spares
   return r.items.length > 3 ? r.items.length - 3 : r.items.length;
 }
 

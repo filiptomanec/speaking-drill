@@ -22,6 +22,13 @@
       "when": 1797084000320,
       "tag": "0002_transcribe_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797115609144,
+      "tag": "0003_focus_insights",
+      "breakpoints": true
     }
   ]
 }
