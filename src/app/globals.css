@@ -337,7 +337,9 @@ input:focus-visible {
 
 /* Segmented control. */
 .seg-thumb {
-  transition: transform 0.24s cubic-bezier(0.3, 0.7, 0.2, 1);
+  transition:
+    transform 0.24s cubic-bezier(0.3, 0.7, 0.2, 1),
+    width 0.24s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 .seg-opt {
   transition: color 0.18s;

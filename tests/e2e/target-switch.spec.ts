@@ -39,6 +39,7 @@ test("the default follows the verdict; a switch by hand is kept for the next sen
 });
 
 test("the sentence changes in place: nothing moves, and the repeat goes against the one shown", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 }); // the narrowest phone we fit
   const items = await startSession(page, { mode: "Bleskový překlad", input: "Text" });
   const n = await itemNumber(page);
   await answerText(page, "no idea");
@@ -46,6 +47,15 @@ test("the sentence changes in place: nothing moves, and the repeat goes against 
   const field = page.getByLabel("Napiš tu větu");
   await page.waitForTimeout(1500); // the screen's own entrance motion is over
   const before = { scroll: await page.evaluate(() => window.scrollY), field: (await field.boundingBox())!.y };
+
+  // The switch sits in the heading line, inside the screen, with no label cut off.
+  const box = (await versionSwitch(page).boundingBox())!;
+  const heading = (await page.getByText("Řekni to takhle").boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(360 - 16);
+  expect(Math.abs(box.y + box.height / 2 - (heading.y + heading.height / 2))).toBeLessThan(6);
+  for (const r of await versionSwitch(page).getByRole("radio").all()) {
+    expect(await r.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
 
   await versionSwitch(page).getByRole("radio", { name: "Jednoduchá" }).click();
   const simple = items[n - 1].reference_answers[0].trim();
