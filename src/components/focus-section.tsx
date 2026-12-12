@@ -60,7 +60,8 @@ function PracticeLink({ href, children, plain }: { href: string; children: React
 }
 
 function Card({ card, n, input }: { card: FocusCard; n: number; input: InputMode }) {
-  const [first, ...rest] = card.examples;
+  const [first, ...others] = card.examples;
+  const rest = others.slice(0, 4); // a few more, not a list to study
   const rule = card.rule ?? (first?.explanation ? [first.explanation] : []);
   const practice = card.practiceIds.length > 0 ? practiceHref(card.title, card.practiceIds, input) : null;
   return (
@@ -247,7 +248,9 @@ export function FocusSection({ view, input }: { view: FocusView; input: InputMod
         >
           {summary.state === "ready" ? (
             <>
-              <p className="text-[14.5px] leading-[1.55]">{summary.text}</p>
+              <div className="text-[14.5px] leading-[1.55]">
+                <RuleLine text={summary.text} />
+              </div>
               <p className="mt-1.5 text-xs text-faint">Shrnutí od AI · z odpovědí {windowLabel(w)}</p>
             </>
           ) : summary.state === "writing" ? (
