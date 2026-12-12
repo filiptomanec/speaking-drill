@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { ERROR_LABELS, formatPct, formatSeconds, topErrors, type WeekStat, weeklyStats } from "@/lib/stats";
+import { dayLabel, ERROR_LABELS, formatPct, formatSeconds, topErrors, type WeekStat, weeklyStats } from "@/lib/stats";
 import { daysAgo, loadStatAttempts } from "@/lib/server/stats-data";
 import { LogoutButton } from "@/components/logout-button";
 
@@ -117,8 +117,11 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
         )}
       </section>
 
-      <section className="overflow-x-auto">
-        <p className="cap mb-2">Po týdnech</p>
+      {/* Scrolls sideways on a phone; focusable so the keyboard can scroll it too. */}
+      <section className="overflow-x-auto" tabIndex={0} aria-labelledby="weeks-heading">
+        <p id="weeks-heading" className="cap mb-2">
+          Po týdnech
+        </p>
         <table className="w-full min-w-[520px] text-left text-sm">
           <thead className="text-muted">
             <tr className="border-b border-line-strong">
@@ -160,7 +163,7 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
 }
 
 function weekLabel(w: WeekStat) {
-  return `${w.start.getDate()}. ${w.start.getMonth() + 1}.`;
+  return dayLabel(w.start);
 }
 
 function Tile({ label, value, n, prev, hint }: { label: string; value: string; n: number; prev: string | null; hint: string }) {

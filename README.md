@@ -103,9 +103,51 @@ pnpm typecheck
 pnpm lint
 ```
 
-- `GRADER=mock` v `.env.local` zapne falešného hodnotitele, aby šlo zkoušet UI bez klíče. V produkci se ignoruje.
+- `GRADER=mock` v `.env.local` zapne falešného hodnotitele a přepis, aby šlo zkoušet UI bez klíčů. Na Vercelu a pod `NODE_ENV=production` se ignoruje.
 - Modely a verze promptů jsou v `src/lib/config.ts`. U každého pokusu se ukládá model, verze promptu i surová odpověď.
 - Denní limit hodnocení je 300 (`DAILY_GRADE_LIMIT`).
 - Přihlášení:
   - httpOnly cookie podepsaná HMAC na 180 dní, ověřuje ji `src/proxy.ts` i každá API routa.
-  - Po 10 špatných pokusech za 15 minut se přihlášení na chvíli zablokuje.
+  - Po 5 špatných pokusech z jedné IP adresy za 15 minut se přihlášení z ní na chvíli zablokuje. Pojistka pro všechny adresy dohromady je 200 pokusů.
+
+## Testy
+
+Testy nikdy nesahají na produkční data. Používají databázi PGlite v paměti (skutečné migrace a 20 úvodních vět), falešného hodnotitele a falešný přepis. Heslo a `SESSION_SECRET` si pro každý běh vygenerují samy.
+
+```bash
+pnpm test
+```
+
+Spustí unit, komponentové a integrační testy (Vitest).
+
+```bash
+pnpm test:e2e
+```
+
+Playwright: aplikaci sestaví do `.next-e2e` (nekoliduje s `pnpm dev`) a spustí ji proti PGlite serveru z `tests/e2e/db-server.mts`. Projekty:
+
+- desktop Chromium 1280 px s falešným mikrofonem, který přehrává `tests/fixtures/answer.wav`;
+- iPhone 15 ve WebKitu, jen textové průchody.
+
+Falešné služby zapíná jen `E2E_FAKES=1` s lokální `DATABASE_URL` a mimo Vercel (`src/lib/test-mode.ts`).
+
+```bash
+pnpm test:live
+```
+
+Skutečný Claude a Deepgram s klíči z `.env.local`. Bez klíčů se testy přeskočí. Obsahuje:
+
+- hodnoticí sadu 26 označených odpovědí; výsledek se zapíše do `test-results/grader-eval.json`;
+- druhý názor;
+- přepis WAV nahrávek;
+- dvě generované věty (do databáze nezapisuje nic).
+
+Testy se platí z kreditů API, celkem jde o desítky centů.
+
+```bash
+pnpm test:smoke
+```
+
+Kouřový test produkce po nasazení. Přihlášení a jedna skutečně hodnocená věta proběhnou, jen když je v prostředí `SMOKE_PASSWORD` nebo `APP_PASSWORD`. Session se pak smaže přímo v databázi, takže ve statistikách nic nezůstane.
+
+CI (GitHub Actions, `.github/workflows/ci.yml`) při každém pushi spouští typecheck, lint, testy, build a e2e, všechno offline bez tajných klíčů.

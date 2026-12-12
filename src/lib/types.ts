@@ -67,6 +67,11 @@ export type AttemptMetrics = {
   pauseCount: number | null;
   longestPauseMs: number | null;
   fillerCount: number | null;
+  /**
+   * The prompt was already seen/heard in an earlier try that produced no stored attempt
+   * (empty recording, error). Speed is then unreliable and never counts.
+   */
+  retried?: boolean;
 };
 
 export type TypingData = {
@@ -87,6 +92,8 @@ export type SubmitAttemptBody = {
   /** ms from prompt shown to the moment the user pressed Done (voice) */
   elapsedMs?: number | null;
   typing?: TypingData | null;
+  /** See AttemptMetrics.retried. */
+  retried?: boolean;
 };
 
 export type AttemptResult = {

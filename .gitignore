@@ -43,3 +43,10 @@ next-env.d.ts
 # local-only helpers
 *.local.ts
 .claude/launch.json
+
+# tests
+/.next-e2e/
+/test-results/
+/playwright-report/
+/tests/e2e/.auth/
+/coverage/

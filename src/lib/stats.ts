@@ -31,17 +31,64 @@ export type WeekStat = {
   msPerWordN: number;
 };
 
-/** Monday 00:00 (Europe/Prague is close enough to local time for a weekly view). */
-export function weekStart(d: Date) {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  const day = (x.getDay() + 6) % 7;
-  x.setDate(x.getDate() - day);
-  return x;
+export const STATS_TIME_ZONE = "Europe/Prague";
+
+const partsFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: STATS_TIME_ZONE,
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+  hourCycle: "h23",
+  weekday: "short",
+});
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** Calendar date and time of an instant in Prague. */
+export function pragueParts(d: Date) {
+  const p = Object.fromEntries(partsFmt.formatToParts(d).map((x) => [x.type, x.value]));
+  return {
+    year: Number(p.year),
+    month: Number(p.month),
+    day: Number(p.day),
+    hour: Number(p.hour),
+    minute: Number(p.minute),
+    second: Number(p.second),
+    /** 0 = Monday … 6 = Sunday */
+    weekdayMon0: WEEKDAYS.indexOf(p.weekday),
+  };
 }
 
+/** The instant of 00:00 Prague time on a Prague calendar date. */
+export function pragueMidnight(year: number, month: number, day: number) {
+  const asUtc = Date.UTC(year, month - 1, day);
+  let t = asUtc;
+  for (let i = 0; i < 2; i++) {
+    const p = pragueParts(new Date(t));
+    const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - t;
+    t = asUtc - offset;
+  }
+  return new Date(t);
+}
+
+/** Monday 00:00 in Europe/Prague of the week containing `d` (independent of the server time zone). */
+export function weekStart(d: Date) {
+  const p = pragueParts(d);
+  const monday = new Date(Date.UTC(p.year, p.month - 1, p.day - p.weekdayMon0));
+  return pragueMidnight(monday.getUTCFullYear(), monday.getUTCMonth() + 1, monday.getUTCDate());
+}
+
+/** Monday 00:00 Prague, `weeks` weeks after the Monday `start` (DST-safe). */
+function addWeeks(start: Date, weeks: number) {
+  return weekStart(new Date(start.getTime() + weeks * 7 * 86400000 + 12 * 3600000));
+}
+
+/** ISO week of a Prague calendar date. */
 export function isoWeek(d: Date) {
-  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const p = pragueParts(d);
+  const t = new Date(Date.UTC(p.year, p.month - 1, p.day));
   const dayNum = t.getUTCDay() || 7;
   t.setUTCDate(t.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
@@ -49,15 +96,19 @@ export function isoWeek(d: Date) {
   return { year: t.getUTCFullYear(), week };
 }
 
+/** "7. 12." for the Prague date of an instant. */
+export function dayLabel(d: Date) {
+  const p = pragueParts(d);
+  return `${p.day}. ${p.month}.`;
+}
+
 export function weeklyStats(attempts: StatAttempt[], inputMode: "voice" | "text", weeks = 8, now = new Date()) {
   const valid = attempts.filter((a) => !a.excluded && a.passed !== null && a.input_mode === inputMode);
   const out: WeekStat[] = [];
   const thisWeek = weekStart(now);
   for (let i = weeks - 1; i >= 0; i--) {
-    const start = new Date(thisWeek);
-    start.setDate(start.getDate() - i * 7);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
+    const start = addWeeks(thisWeek, -i);
+    const end = addWeeks(start, 1);
     const inWeek = valid.filter((a) => {
       const t = new Date(a.created_at);
       return t >= start && t < end;

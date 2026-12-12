@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { InputMode } from "@/lib/config";
+import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, type InputMode } from "@/lib/config";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
 import { GradeAside, GradeBody, repeatTarget, SpeedLine, Verdict } from "./feedback";
@@ -14,10 +14,10 @@ type Phase =
   | { name: "speaking" }
   | { name: "recording" }
   | { name: "typing" }
-  | { name: "transcribing" }
+  | { name: "transcribing"; autoStopped?: boolean }
   | { name: "empty" }
-  | { name: "grading"; text: string }
-  | { name: "feedback"; text: string; result: AttemptResult }
+  | { name: "grading"; text: string; autoStopped?: boolean }
+  | { name: "feedback"; text: string; result: AttemptResult; autoStopped?: boolean }
   | { name: "error"; message: string; text?: string };
 
 type RepeatState =
@@ -68,6 +68,8 @@ export function Drill(props: {
   const shownAtRef = useRef(0);
   const anchorRef = useRef(0);
   const recStartRef = useRef<number | null>(null);
+  // True after "Zkusit znovu" / "Nahrát znovu": the prompt was already seen, so speed won't count.
+  const retriedRef = useRef(false);
 
   // --- voice: play question / start recording -------------------------------
   const startRecording = useCallback(async () => {
@@ -102,8 +104,8 @@ export function Drill(props: {
   }, [item.id]);
 
   const submitAttempt = useCallback(
-    async (args: { text: string; words?: TranscriptWord[]; typing?: TypingData; elapsedMs?: number }) => {
-      setPhase({ name: "grading", text: args.text });
+    async (args: { text: string; words?: TranscriptWord[]; typing?: TypingData; elapsedMs?: number; autoStopped?: boolean }) => {
+      setPhase({ name: "grading", text: args.text, autoStopped: args.autoStopped });
       try {
         const result = await postJson<AttemptResult>("/api/attempts", {
           sessionId,
@@ -115,8 +117,9 @@ export function Drill(props: {
             recStartRef.current != null ? Math.max(0, Math.round(recStartRef.current - anchorRef.current)) : null,
           elapsedMs: args.elapsedMs ?? null,
           typing: args.typing ?? null,
+          retried: retriedRef.current,
         });
-        setPhase({ name: "feedback", text: args.text, result });
+        setPhase({ name: "feedback", text: args.text, result, autoStopped: args.autoStopped });
       } catch (e) {
         setPhase({ name: "error", message: e instanceof Error ? e.message : String(e), text: args.text });
       }
@@ -124,22 +127,30 @@ export function Drill(props: {
     [inputMode, item.id, sessionId],
   );
 
-  const finishRecording = useCallback(async () => {
+  const finishRecording = useCallback(async (opts?: { auto?: boolean }) => {
     const elapsedMs = Math.round(performance.now() - shownAtRef.current);
     const rec = await recorder.stop();
     if (!rec) return;
-    setPhase({ name: "transcribing" });
+    const autoStopped = !!opts?.auto;
+    setPhase({ name: "transcribing", autoStopped });
     try {
       const t = await transcribe(rec.blob, rec.mimeType);
       if (!t.text.trim()) {
         setPhase({ name: "empty" });
         return;
       }
-      await submitAttempt({ text: t.text, words: t.words, elapsedMs });
+      await submitAttempt({ text: t.text, words: t.words, elapsedMs, autoStopped });
     } catch (e) {
       setPhase({ name: "error", message: e instanceof Error ? e.message : String(e) });
     }
   }, [recorder, submitAttempt]);
+
+  // A forgotten recording stops on its own.
+  useEffect(() => {
+    if (phase.name !== "recording") return;
+    const t = setTimeout(() => finishRecording({ auto: true }), MAX_RECORDING_MS);
+    return () => clearTimeout(t);
+  }, [phase.name, finishRecording]);
 
   // Space finishes the recording on a keyboard.
   useEffect(() => {
@@ -155,6 +166,7 @@ export function Drill(props: {
   }, [phase.name, finishRecording]);
 
   const retryItem = useCallback(() => {
+    retriedRef.current = true;
     recStartRef.current = null;
     shownAtRef.current = performance.now();
     if (inputMode === "text") {
@@ -180,6 +192,7 @@ export function Drill(props: {
             item={item}
             text={phase.text}
             result={phase.result}
+            autoStopped={!!phase.autoStopped}
             inputMode={inputMode}
             recorder={recorder}
             timeUp={props.timeUp}
@@ -193,7 +206,7 @@ export function Drill(props: {
             phase={phase}
             inputMode={inputMode}
             level={recorder.level}
-            onDone={finishRecording}
+            onDone={() => finishRecording()}
             onSkip={skip}
             onSubmitText={(text, typing) => submitAttempt({ text, typing })}
             onRetry={retryItem}
@@ -202,6 +215,14 @@ export function Drill(props: {
         )}
       </main>
     </div>
+  );
+}
+
+function AutoStopNote() {
+  return (
+    <p role="status" className="text-sm text-err">
+      Nahrávání se po {Math.round(MAX_RECORDING_MS / 1000)} s zastavilo samo. Příště ho ukonči tlačítkem nebo mezerníkem.
+    </p>
   );
 }
 
@@ -275,6 +296,7 @@ function PromptView(props: {
       {processing && (
         <div className="mt-10 border-t border-line pt-5 sm:mt-14">
           <p className="cap mb-2">{phase.name === "transcribing" ? "Přepisuji…" : "Hodnotím…"}</p>
+          {"autoStopped" in phase && phase.autoStopped && <AutoStopNote />}
           {phase.name === "grading" && (
             <p className="font-serif text-xl leading-relaxed sm:text-2xl">{phase.text}</p>
           )}
@@ -438,6 +460,7 @@ function FeedbackView(props: {
   item: Item;
   text: string;
   result: AttemptResult;
+  autoStopped: boolean;
   inputMode: InputMode;
   recorder: Recorder;
   timeUp: boolean;
@@ -491,6 +514,17 @@ function FeedbackView(props: {
       /* mic error shown elsewhere */
     }
   }
+
+  // The repeat recording also stops on its own.
+  const toggleRef = useRef(toggleRepeatRecording);
+  useEffect(() => {
+    toggleRef.current = toggleRepeatRecording;
+  });
+  useEffect(() => {
+    if (repeat.name !== "recording") return;
+    const t = setTimeout(() => toggleRef.current(), MAX_REPEAT_RECORDING_MS);
+    return () => clearTimeout(t);
+  }, [repeat.name]);
 
   async function exclude() {
     await postJson(`/api/attempts/${result.attemptId}/exclude`).catch(() => {});
@@ -546,6 +580,15 @@ function FeedbackView(props: {
             {retrying ? "Hodnotím…" : "Zkusit ohodnotit znovu"}
           </button>
         </div>
+      )}
+
+      {props.autoStopped && (
+        <div className="mt-4">
+          <AutoStopNote />
+        </div>
+      )}
+      {result.metrics.retried && (
+        <p className="mt-3 text-[13px] text-muted">Opakovaný pokus: rychlost se do statistik nepočítá.</p>
       )}
 
       {excluded && (

@@ -1,5 +1,7 @@
 import "server-only";
 import { KEYTERMS } from "@/lib/config";
+import { fakesEnabled } from "@/lib/test-mode";
+import { FakeTranscriber } from "./fake";
 import type { Transcriber, Transcript, TranscriptWord } from "./types";
 
 type DeepgramResponse = {
@@ -54,6 +56,7 @@ export class DeepgramTranscriber implements Transcriber {
 }
 
 export function getTranscriber(): Transcriber {
+  if (fakesEnabled()) return new FakeTranscriber();
   const key = process.env.DEEPGRAM_API_KEY;
   if (!key) throw new Error("DEEPGRAM_API_KEY is not set");
   return new DeepgramTranscriber(key);

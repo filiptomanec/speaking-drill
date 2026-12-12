@@ -5,6 +5,7 @@ import { z } from "zod";
 import { GRADER_PROMPT_VERSION, MODELS, type InputMode } from "@/lib/config";
 import type { Grade, Item } from "@/lib/types";
 import { buildGradeUserMessage, GRADER_SYSTEM_PROMPT } from "./prompt";
+import { fakesEnabled } from "@/lib/test-mode";
 import { MockGrader } from "./mock";
 
 export const GradeSchema = z.object({
@@ -115,7 +116,7 @@ export class ClaudeGrader implements Grader {
 }
 
 export function getGrader(purpose: "default" | "dispute" = "default"): Grader {
-  if (process.env.GRADER === "mock" && process.env.NODE_ENV !== "production") return new MockGrader();
+  if (fakesEnabled()) return new MockGrader();
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set");
   return new ClaudeGrader(purpose === "dispute" ? MODELS.disputeGrader : MODELS.grader);
 }

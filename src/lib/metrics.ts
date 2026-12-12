@@ -86,6 +86,7 @@ export function typingMetrics(typing: TypingData, referenceWordCount: number, mo
 }
 
 export function isOnTime(mode: Mode, inputMode: InputMode, m: AttemptMetrics): boolean | null {
+  if (m.retried) return null;
   if (mode === "quick_answer") {
     if (m.firstWordLatencyMs == null) return null;
     return inputMode === "voice"

@@ -9,10 +9,10 @@ import { assertGradeBudget, loadItem, recomputeProgress } from "@/lib/server/db"
 export const maxDuration = 120;
 
 /** "Nesouhlasím" – second opinion from a stronger model, stored as a dispute case. */
-export async function POST(_req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/dispute">) {
+export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/dispute">) {
   try {
     const { id } = await ctx.params;
-    await requireOwner();
+    await requireOwner(req);
     await assertGradeBudget();
     const a = schema.attempts;
     const [row] = await db
@@ -45,11 +45,13 @@ export async function POST(_req: NextRequest, ctx: RouteContext<"/api/attempts/[
       second_prompt_version: out.promptVersion,
       second_passed: secondPassed,
     });
-    // The second opinion becomes the verdict used by stats; the original stays in `disputes`.
+    // The second opinion becomes the verdict used everywhere (pass rate, error stats); the
+    // original grade stays in `disputes`. grader_model / grader_raw keep describing the
+    // first grading; the second one's model and raw output are in `disputes` too.
     const onTime = secondPassed && row.metrics ? isOnTime(item.mode, row.input_mode, row.metrics) : false;
     await db
       .update(a)
-      .set({ disputed: true, passed: secondPassed, on_time: onTime, meaning: out.grade.meaning })
+      .set({ disputed: true, passed: secondPassed, on_time: onTime, meaning: out.grade.meaning, grade: out.grade })
       .where(eq(a.id, row.id));
     await recomputeProgress(item.id);
     return NextResponse.json({ grade: out.grade, passed: secondPassed, onTime, model: out.model });

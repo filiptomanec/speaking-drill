@@ -30,6 +30,11 @@ export const ON_TIME = {
 /** Rough average time one item takes, used to size a session. */
 export const SECONDS_PER_ITEM = { quick_answer: 75, translation: 50 } as const;
 
+/** A forgotten recording stops on its own (answers are 20–40 s). */
+export const MAX_RECORDING_MS = 90_000;
+/** Same for the "say it correctly again" step. */
+export const MAX_REPEAT_RECORDING_MS = 45_000;
+
 export const SESSION_MINUTES = [5, 10, 20, 30] as const;
 export type SessionMinutes = (typeof SESSION_MINUTES)[number];
 

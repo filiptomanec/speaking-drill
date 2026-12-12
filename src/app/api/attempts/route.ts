@@ -11,7 +11,7 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {
-    await requireOwner();
+    await requireOwner(req);
     const body = (await req.json()) as SubmitAttemptBody;
     if (!body.sessionId || !body.itemId) throw new HttpError(400, "missing ids");
     await assertGradeBudget();
@@ -31,13 +31,18 @@ export async function POST(req: Request) {
       if (!body.typing) throw new HttpError(400, "missing typing data");
       metrics = typingMetrics(body.typing, refWords, item.mode);
     }
+    const retried = body.retried === true;
+    if (retried) metrics = { ...metrics, retried: true };
     const onTimeIfPassed = isOnTime(item.mode, body.inputMode, metrics);
+    // A retried try never feeds the speed columns used by stats (raw values stay in `metrics`).
+    const speed = retried ? null : metrics;
 
     const [{ n: prior }] = await db
       .select({ n: count() })
       .from(schema.attempts)
       .where(and(eq(schema.attempts.item_id, item.id), eq(schema.attempts.excluded, false)));
-    const isNewItem = prior === 0;
+    // A retry is not a fresh first look at the item, so it stays out of the new-item rate.
+    const isNewItem = prior === 0 && !retried;
 
     const [row] = await db
       .insert(schema.attempts)
@@ -51,11 +56,11 @@ export async function POST(req: Request) {
         transcript_words: body.words ?? null,
         recording_offset_ms: body.recordingOffsetMs ?? null,
         typing: body.typing ?? null,
-        first_word_latency_ms: metrics.firstWordLatencyMs,
-        total_time_ms: metrics.totalTimeMs,
+        first_word_latency_ms: speed?.firstWordLatencyMs ?? null,
+        total_time_ms: speed?.totalTimeMs ?? null,
         speech_duration_ms: metrics.speechDurationMs,
-        words_per_minute: metrics.wordsPerMinute,
-        ms_per_reference_word: metrics.msPerReferenceWord,
+        words_per_minute: speed?.wordsPerMinute ?? null,
+        ms_per_reference_word: speed?.msPerReferenceWord ?? null,
         pause_count: metrics.pauseCount,
         long_pause_ms: metrics.longestPauseMs,
         filler_count: metrics.fillerCount,

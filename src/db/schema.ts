@@ -158,7 +158,12 @@ export const disputes = pgTable("disputes", {
 });
 
 /** Failed password attempts, for login throttling. */
-export const authFailures = pgTable("auth_failures", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  created_at: ts("created_at").notNull().defaultNow(),
-});
+export const authFailures = pgTable(
+  "auth_failures",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ip: text("ip"),
+    created_at: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("auth_failures_ip_created_idx").on(t.ip, t.created_at)],
+);

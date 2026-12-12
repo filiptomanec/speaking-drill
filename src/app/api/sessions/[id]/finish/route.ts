@@ -4,10 +4,10 @@ import { db, schema } from "@/db";
 import { errorResponse, requireOwner } from "@/lib/auth";
 import { median } from "@/lib/metrics";
 
-export async function POST(_req: NextRequest, ctx: RouteContext<"/api/sessions/[id]/finish">) {
+export async function POST(req: NextRequest, ctx: RouteContext<"/api/sessions/[id]/finish">) {
   try {
     const { id } = await ctx.params;
-    await requireOwner();
+    await requireOwner(req);
     const a = schema.attempts;
     const attempts = await db
       .select({
@@ -42,8 +42,9 @@ export async function POST(_req: NextRequest, ctx: RouteContext<"/api/sessions/[
       latencyN: nums("first_word_latency_ms").length,
       wpmN: nums("words_per_minute").length,
       msPerRefWordN: nums("ms_per_reference_word").length,
+      // Same rule as the review queue (recomputeProgress): failed, or passed but too slow.
       toReview: valid
-        .filter((x) => !x.passed || !x.on_time)
+        .filter((x) => !x.passed || x.on_time === false)
         .map((x) => ({ prompt: x.prompt, passed: x.passed, onTime: x.on_time })),
     };
     await db.update(schema.sessions).set({ ended_at: new Date(), summary }).where(eq(schema.sessions.id, id));

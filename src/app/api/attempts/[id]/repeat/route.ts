@@ -8,7 +8,7 @@ import { REPEAT_PASS_SIMILARITY, repeatSimilarity } from "@/lib/metrics";
 export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/repeat">) {
   try {
     const { id } = await ctx.params;
-    await requireOwner();
+    await requireOwner(req);
     const { text, target } = (await req.json()) as { text: string; target: string };
     if (typeof text !== "string" || typeof target !== "string") throw new HttpError(400, "bad body");
     const similarity = repeatSimilarity(text, target);

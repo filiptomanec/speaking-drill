@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {
-    await requireOwner();
+    await requireOwner(req);
     const contentType = req.headers.get("content-type") ?? "application/octet-stream";
     const audio = await req.arrayBuffer();
     if (audio.byteLength < 200) throw new HttpError(400, "Nahrávka je prázdná.");

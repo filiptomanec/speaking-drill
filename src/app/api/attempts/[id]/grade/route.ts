@@ -9,10 +9,10 @@ import { gradeStoredAttempt } from "@/lib/server/grading";
 export const maxDuration = 60;
 
 /** Retry grading after a failure. */
-export async function POST(_req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/grade">) {
+export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/grade">) {
   try {
     const { id } = await ctx.params;
-    await requireOwner();
+    await requireOwner(req);
     const a = schema.attempts;
     const [row] = await db
       .select({ id: a.id, item_id: a.item_id, input_mode: a.input_mode, response_text: a.response_text, metrics: a.metrics })

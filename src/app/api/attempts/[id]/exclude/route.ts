@@ -5,10 +5,10 @@ import { errorResponse, HttpError, requireOwner } from "@/lib/auth";
 import { recomputeProgress } from "@/lib/server/db";
 
 /** "Tohle jsem neřekl" – transcription error, drop the attempt from all stats. */
-export async function POST(_req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/exclude">) {
+export async function POST(req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/exclude">) {
   try {
     const { id } = await ctx.params;
-    await requireOwner();
+    await requireOwner(req);
     const [row] = await db
       .update(schema.attempts)
       .set({ excluded: true, excluded_reason: "transcription_error" })
