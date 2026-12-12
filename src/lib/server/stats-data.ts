@@ -1,8 +1,10 @@
 import "server-only";
+import { io } from "next/cache";
 import type { Mode } from "@/lib/config";
 import type { StatAttempt } from "@/lib/stats";
 import { createClient } from "@/lib/supabase/server";
 
+/** Call only after `await io()` (or another request-time API) in the same render. */
 export function daysAgo(days: number) {
   return new Date(Date.now() - days * 86400000);
 }
@@ -10,6 +12,7 @@ export function daysAgo(days: number) {
 /** Attempts from the last `weeks` weeks for the signed-in user (RLS scopes the rows). */
 export async function loadStatAttempts(weeks = 9): Promise<StatAttempt[]> {
   const supabase = await createClient();
+  await io();
   const since = new Date(Date.now() - weeks * 7 * 86400000).toISOString();
   const { data } = await supabase
     .from("attempts")

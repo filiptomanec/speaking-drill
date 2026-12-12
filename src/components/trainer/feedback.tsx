@@ -118,7 +118,7 @@ export function GradeBody({ grade, responseText }: { grade: Grade; responseText:
     <div className="flex flex-col gap-5">
       <div>
         <p className="cap mb-1">Co jsi řekl</p>
-        <p className="font-serif text-[21px] leading-[2.15] sm:text-[28px] sm:leading-[2.1]">
+        <p className="pt-3 font-serif text-[21px] leading-[2.15] sm:pt-4 sm:text-[28px] sm:leading-[2.1]">
           <AnnotatedText text={responseText} errors={sorted.slice(0, 2)} />
         </p>
       </div>

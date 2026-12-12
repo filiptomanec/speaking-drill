@@ -502,7 +502,6 @@ function FeedbackView(props: {
     try {
       const r = await postJson<{ grade: Grade; passed: boolean }>(`/api/attempts/${result.attemptId}/dispute`);
       setDispute({ state: "done", grade: r.grade, passed: r.passed });
-      setRepeat({ name: "idle" });
     } catch (e) {
       setDispute({ state: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -582,7 +581,12 @@ function FeedbackView(props: {
           {repeat.name === "result" && (
             <p className={`mt-2 text-sm ${repeat.passed ? "text-ok" : "text-err"}`}>
               {repeat.passed ? "✓ Sedí." : repeat.tries >= 2 ? "Pořád to nesedí – můžeš pokračovat." : "Ještě to nesedí, zkus to znovu."}
-              {repeat.said && <span className="text-muted"> Slyšel jsem: „{repeat.said}“</span>}
+              {repeat.said && (
+                <span className="text-muted">
+                  {" "}
+                  {inputMode === "voice" ? "Slyšel jsem" : "Napsal jsi"}: „{repeat.said}“
+                </span>
+              )}
             </p>
           )}
           {inputMode === "voice" ? (
