@@ -3,6 +3,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MAX_RECORDING_MS, MAX_REPEAT_RECORDING_MS, MAX_RESPONSE_CHARS, type InputMode } from "@/lib/config";
 import { needsRepeat, sameWords, targetSentence } from "@/lib/grading/target";
+import { situationName } from "@/lib/situations";
 import type { TranscriptWord } from "@/lib/transcription/types";
 import type { AttemptResult, Grade, Item, TypingData } from "@/lib/types";
 import { Icon, InkLine, type LineShape, MainButton, type Outcome, outcomeOf, Progress } from "@/components/ink";
@@ -405,20 +406,6 @@ function DrillHeader(props: { index: number; total: number; results: (Outcome | 
   );
 }
 
-const SITUATION_CS: Record<string, string> = {
-  standup: "standup",
-  planning: "plánování sprintu",
-  code_review: "code review",
-  incident: "incident",
-  tech_decision: "technické rozhodnutí",
-  estimate: "odhad",
-  disagree: "zdvořilý nesouhlas",
-  one_on_one: "1:1",
-  design_po: "designér / product owner",
-  interview: "pohovor",
-  small_talk: "small talk",
-};
-
 /**
  * The bottom zone, in the same place on every screen of the drill: one status word, the ink
  * line and the main button. It sticks to the bottom; on a very short screen the middle scrolls.
@@ -553,7 +540,7 @@ function PromptView(props: {
     <div className="flex flex-1 flex-col">
       <div className="anim-up mt-6 sm:mt-16">
         <p className="cap mb-3.5">
-          {item.mode === "translation" ? "Bleskový překlad" : "Rychlá odpověď"} · {SITUATION_CS[item.situation] ?? item.situation}
+          {item.mode === "translation" ? "Bleskový překlad" : "Rychlá odpověď"} · {situationName(item.situation)}
         </p>
         <p className="font-serif text-[31px] leading-[1.2] text-pretty sm:text-[50px] sm:leading-[1.1]">
           {item.mode === "translation" ? `„${item.prompt}“` : item.prompt}
