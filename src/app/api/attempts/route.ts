@@ -1,4 +1,6 @@
+import { and, count, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { db, schema } from "@/db";
 import { errorResponse, HttpError, requireOwner } from "@/lib/auth";
 import { isOnTime, referenceWordCount, speechMetrics, typingMetrics } from "@/lib/metrics";
 import { assertGradeBudget, loadItem } from "@/lib/server/db";
@@ -9,12 +11,12 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {
-    const { supabase, user } = await requireOwner();
+    await requireOwner();
     const body = (await req.json()) as SubmitAttemptBody;
     if (!body.sessionId || !body.itemId) throw new HttpError(400, "missing ids");
-    await assertGradeBudget(supabase, user.id);
+    await assertGradeBudget();
 
-    const item = await loadItem(supabase, body.itemId);
+    const item = await loadItem(body.itemId);
     const refWords = referenceWordCount(item.reference_answers);
 
     let metrics: AttemptMetrics;
@@ -31,17 +33,15 @@ export async function POST(req: Request) {
     }
     const onTimeIfPassed = isOnTime(item.mode, body.inputMode, metrics);
 
-    const { count: prior } = await supabase
-      .from("attempts")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id)
-      .eq("item_id", item.id)
-      .eq("excluded", false);
-    const isNewItem = (prior ?? 0) === 0;
+    const [{ n: prior }] = await db
+      .select({ n: count() })
+      .from(schema.attempts)
+      .where(and(eq(schema.attempts.item_id, item.id), eq(schema.attempts.excluded, false)));
+    const isNewItem = prior === 0;
 
-    const { data: row, error } = await supabase
-      .from("attempts")
-      .insert({
+    const [row] = await db
+      .insert(schema.attempts)
+      .values({
         session_id: body.sessionId,
         item_id: item.id,
         mode: item.mode,
@@ -61,13 +61,9 @@ export async function POST(req: Request) {
         filler_count: metrics.fillerCount,
         metrics: { ...metrics, elapsedMs: body.elapsedMs ?? null, referenceWordCount: refWords },
       })
-      .select("id")
-      .single();
-    if (error) throw error;
+      .returning({ id: schema.attempts.id });
 
     const graded = await gradeStoredAttempt({
-      supabase,
-      userId: user.id,
       attemptId: row.id,
       item,
       responseText: body.responseText ?? "",

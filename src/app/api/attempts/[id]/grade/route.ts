@@ -1,9 +1,10 @@
+import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
+import { db, schema } from "@/db";
 import { errorResponse, HttpError, requireOwner } from "@/lib/auth";
 import { isOnTime } from "@/lib/metrics";
 import { loadItem } from "@/lib/server/db";
 import { gradeStoredAttempt } from "@/lib/server/grading";
-import type { AttemptMetrics } from "@/lib/types";
 
 export const maxDuration = 60;
 
@@ -11,23 +12,21 @@ export const maxDuration = 60;
 export async function POST(_req: NextRequest, ctx: RouteContext<"/api/attempts/[id]/grade">) {
   try {
     const { id } = await ctx.params;
-    const { supabase, user } = await requireOwner();
-    const { data: a } = await supabase
-      .from("attempts")
-      .select("id, item_id, input_mode, response_text, metrics")
-      .eq("id", id)
-      .single();
-    if (!a) throw new HttpError(404, "attempt not found");
-    const item = await loadItem(supabase, a.item_id);
-    const metrics = a.metrics as AttemptMetrics;
+    await requireOwner();
+    const a = schema.attempts;
+    const [row] = await db
+      .select({ id: a.id, item_id: a.item_id, input_mode: a.input_mode, response_text: a.response_text, metrics: a.metrics })
+      .from(a)
+      .where(eq(a.id, id))
+      .limit(1);
+    if (!row || !row.metrics) throw new HttpError(404, "attempt not found");
+    const item = await loadItem(row.item_id);
     const graded = await gradeStoredAttempt({
-      supabase,
-      userId: user.id,
-      attemptId: a.id,
+      attemptId: row.id,
       item,
-      responseText: a.response_text,
-      inputMode: a.input_mode,
-      onTimeIfPassed: isOnTime(item.mode, a.input_mode, metrics),
+      responseText: row.response_text,
+      inputMode: row.input_mode,
+      onTimeIfPassed: isOnTime(item.mode, row.input_mode, row.metrics),
     });
     return NextResponse.json({ ...graded, gradingError: graded.error });
   } catch (err) {

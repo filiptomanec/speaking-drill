@@ -1,57 +1,70 @@
 import "server-only";
+import { and, asc, count, desc, eq, gte, isNotNull } from "drizzle-orm";
 import { io } from "next/cache";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { db, schema } from "@/db";
 import type { Mode } from "@/lib/config";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 import type { StatAttempt } from "@/lib/stats";
-import { createClient } from "@/lib/supabase/server";
 
-/** Call only after `await io()` (or another request-time API) in the same render. */
+/** Pages are already behind the proxy; this re-checks before reading data. */
+async function requirePageOwner() {
+  const store = await cookies();
+  await io(); // token expiry reads the clock
+  if (!(await verifySessionToken(store.get(SESSION_COOKIE)?.value))) redirect("/login");
+}
+
+/** Call only after a loader below has run in the same render (it calls `io()`). */
 export function daysAgo(days: number) {
   return new Date(Date.now() - days * 86400000);
 }
 
-/** Attempts from the last `weeks` weeks for the signed-in user (RLS scopes the rows). */
+/** Attempts from the last `weeks` weeks. */
 export async function loadStatAttempts(weeks = 9): Promise<StatAttempt[]> {
-  const supabase = await createClient();
-  await io();
-  const since = new Date(Date.now() - weeks * 7 * 86400000).toISOString();
-  const { data } = await supabase
-    .from("attempts")
-    .select(
-      "created_at, input_mode, is_new_item, passed, on_time, excluded, first_word_latency_ms, words_per_minute, ms_per_reference_word, total_time_ms, grade, items(mode)",
-    )
-    .gte("created_at", since)
-    .order("created_at", { ascending: true })
+  await requirePageOwner();
+  const a = schema.attempts;
+  const rows = await db
+    .select({
+      created_at: a.created_at,
+      mode: a.mode,
+      input_mode: a.input_mode,
+      is_new_item: a.is_new_item,
+      passed: a.passed,
+      on_time: a.on_time,
+      excluded: a.excluded,
+      first_word_latency_ms: a.first_word_latency_ms,
+      words_per_minute: a.words_per_minute,
+      ms_per_reference_word: a.ms_per_reference_word,
+      total_time_ms: a.total_time_ms,
+      grade: a.grade,
+    })
+    .from(a)
+    .where(gte(a.created_at, daysAgo(weeks * 7)))
+    .orderBy(asc(a.created_at))
     .limit(5000);
-  return (data ?? []).map((r) => {
-    const { items, ...rest } = r as typeof r & { items: { mode: Mode } | null };
-    return {
-      ...rest,
-      mode: items?.mode ?? "translation",
-      first_word_latency_ms: rest.first_word_latency_ms == null ? null : Number(rest.first_word_latency_ms),
-      words_per_minute: rest.words_per_minute == null ? null : Number(rest.words_per_minute),
-      ms_per_reference_word: rest.ms_per_reference_word == null ? null : Number(rest.ms_per_reference_word),
-      total_time_ms: rest.total_time_ms == null ? null : Number(rest.total_time_ms),
-    } as StatAttempt;
-  });
+  return rows.map((r) => ({ ...r, created_at: r.created_at.toISOString() }));
 }
 
 export async function loadHomeData() {
-  const supabase = await createClient();
-  const [{ data: due }, { data: last }, { count: itemCount }] = await Promise.all([
-    supabase.from("item_progress").select("items!inner(mode)").not("due_at", "is", null),
-    supabase
-      .from("sessions")
-      .select("started_at, mode, input_mode, summary")
-      .not("ended_at", "is", null)
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-    supabase.from("items").select("id", { count: "exact", head: true }).eq("active", true),
+  await requirePageOwner();
+  const { itemProgress, items, sessions } = schema;
+  const [due, [last], [{ n: itemCount }]] = await Promise.all([
+    db
+      .select({ mode: items.mode, n: count() })
+      .from(itemProgress)
+      .innerJoin(items, eq(items.id, itemProgress.item_id))
+      .where(isNotNull(itemProgress.due_at))
+      .groupBy(items.mode),
+    db
+      .select({ started_at: sessions.started_at, mode: sessions.mode, summary: sessions.summary })
+      .from(sessions)
+      .where(isNotNull(sessions.ended_at))
+      .orderBy(desc(sessions.started_at))
+      .limit(1),
+    db.select({ n: count() }).from(items).where(and(eq(items.active, true))),
   ]);
   const dueByMode: Partial<Record<Mode, number>> = {};
-  for (const r of due ?? []) {
-    const mode = (r.items as unknown as { mode: Mode }).mode;
-    dueByMode[mode] = (dueByMode[mode] ?? 0) + 1;
-  }
-  return { dueByMode, lastSession: last, itemCount: itemCount ?? 0 };
+  for (const r of due) dueByMode[r.mode] = r.n;
+  return { dueByMode, lastSession: last ?? null, itemCount };
 }

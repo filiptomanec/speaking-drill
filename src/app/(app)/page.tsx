@@ -18,7 +18,7 @@ async function HomeWithData() {
   const thisWeek = weeks[weeks.length - 1];
   const prevWeek = weeks[weeks.length - 2];
   const last = home.lastSession as
-    | { started_at: string; mode: string; summary: { attempts?: number; passedOnTime?: number } | null }
+    | { started_at: Date; mode: string; summary: { attempts?: number; passedOnTime?: number } | null }
     | null;
 
   return (

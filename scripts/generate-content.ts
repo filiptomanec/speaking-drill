@@ -16,7 +16,7 @@ loadEnv({ path: ".env.local" });
 
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { createClient } from "@supabase/supabase-js";
+import { db, schema } from "./db";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { z } from "zod";
 import { CONTENT_PROMPT_VERSION, MODELS } from "../src/lib/config";
@@ -129,11 +129,9 @@ function userPrompt(cell: Cell, avoid: string[]) {
 }
 
 async function main() {
-  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
-    auth: { persistSession: false },
-  });
-  const { data: existing, error } = await supabase.from("items").select("prompt, situation, mode");
-  if (error) throw error;
+  const existing = await db
+    .select({ prompt: schema.items.prompt, situation: schema.items.situation, mode: schema.items.mode })
+    .from(schema.items);
   const recentBySituation = new Map<string, string[]>();
   const remember = (situation: string, mode: string, prompt: string) => {
     const k = `${mode}|${situation}`;
@@ -141,7 +139,7 @@ async function main() {
     list.push(prompt);
     recentBySituation.set(k, list.slice(-25));
   };
-  for (const r of existing ?? []) remember(r.situation, r.mode, r.prompt);
+  for (const r of existing) remember(r.situation, r.mode, r.prompt);
 
   const usedKeys = new Map<string, number>();
   const perRound = Math.ceil(TOTAL / ROUNDS);
@@ -182,7 +180,7 @@ async function main() {
       console.log(`  ${status.processing_status}: ${JSON.stringify(status.request_counts)}`);
     }
 
-    const rows: Record<string, unknown>[] = [];
+    const rows: (typeof schema.items.$inferInsert)[] = [];
     for await (const result of await client.messages.batches.results(batch.id)) {
       const idx = Number(result.custom_id.split("-")[1]);
       const cell = cells[idx];
@@ -226,8 +224,7 @@ async function main() {
       appendFileSync("content/generated.jsonl", JSON.stringify(row) + "\n");
     }
     if (rows.length) {
-      const { error: insErr } = await supabase.from("items").insert(rows);
-      if (insErr) throw insErr;
+      await db.insert(schema.items).values(rows);
     }
     inserted += rows.length;
     console.log(`  inserted ${rows.length} (total ${inserted})`);

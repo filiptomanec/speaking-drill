@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ERROR_LABELS, formatPct, formatSeconds, topErrors, type WeekStat, weeklyStats } from "@/lib/stats";
 import { daysAgo, loadStatAttempts } from "@/lib/server/stats-data";
+import { LogoutButton } from "@/components/logout-button";
 
 export const metadata: Metadata = { title: "Statistiky · Speaking Drill" };
 
@@ -151,12 +152,9 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
           </tbody>
         </table>
       </section>
-      <p className="border-t border-line pt-4 text-sm text-muted">
-        <Link href="/pair" className="underline underline-offset-4">
-          Přihlásit další zařízení
-        </Link>{" "}
-        (např. aplikaci na ploše iPhonu)
-      </p>
+      <div className="border-t border-line pt-4">
+        <LogoutButton />
+      </div>
     </div>
   );
 }

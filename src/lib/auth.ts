@@ -1,6 +1,7 @@
 import "server-only";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 
 export class HttpError extends Error {
   constructor(
@@ -11,21 +12,10 @@ export class HttpError extends Error {
   }
 }
 
-/**
- * Returns the Supabase client and user for an API route, or throws 401/403.
- * Access is limited to ALLOWED_EMAIL (also enforced by RLS + sign-up trigger).
- */
+/** Throws 401 unless the request carries a valid session cookie (checked again behind the proxy). */
 export async function requireOwner() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) throw new HttpError(401, "unauthorized");
-  const allowed = (process.env.ALLOWED_EMAIL ?? "").toLowerCase().split(",").map((s) => s.trim());
-  if (!user.email || !allowed.includes(user.email.toLowerCase())) {
-    throw new HttpError(403, "forbidden");
-  }
-  return { supabase, user };
+  const store = await cookies();
+  if (!(await verifySessionToken(store.get(SESSION_COOKIE)?.value))) throw new HttpError(401, "unauthorized");
 }
 
 export function errorResponse(err: unknown) {

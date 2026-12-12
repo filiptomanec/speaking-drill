@@ -1,7 +1,9 @@
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { db, schema } from "@/db";
 import { errorResponse, HttpError, requireOwner } from "@/lib/auth";
 import { SECONDS_PER_ITEM, SESSION_MINUTES, type InputMode, type Mode } from "@/lib/config";
-import { ITEM_COLUMNS } from "@/lib/server/db";
+import { itemColumns } from "@/lib/server/db";
 import type { Item } from "@/lib/types";
 
 function shuffle<T>(arr: T[]) {
@@ -27,7 +29,7 @@ function spreadSituations(items: Item[]) {
 
 export async function POST(req: Request) {
   try {
-    const { supabase, user } = await requireOwner();
+    await requireOwner();
     const body = (await req.json()) as { mode: Mode; inputMode: InputMode; minutes: number };
     if (!["quick_answer", "translation"].includes(body.mode)) throw new HttpError(400, "bad mode");
     if (!["voice", "text"].includes(body.inputMode)) throw new HttpError(400, "bad input mode");
@@ -35,29 +37,26 @@ export async function POST(req: Request) {
       throw new HttpError(400, "bad minutes");
 
     const target = Math.ceil((body.minutes * 60) / SECONDS_PER_ITEM[body.mode]) + 3;
+    const { items: itemsT, itemProgress } = schema;
 
     // 1) Review queue: items not mastered yet.
-    const { data: due } = await supabase
-      .from("item_progress")
-      .select(`due_at, items!inner(${ITEM_COLUMNS})`)
-      .eq("user_id", user.id)
-      .not("due_at", "is", null)
-      .eq("items.mode", body.mode)
-      .order("due_at", { ascending: true })
+    const dueItems: Item[] = await db
+      .select(itemColumns)
+      .from(itemProgress)
+      .innerJoin(itemsT, eq(itemsT.id, itemProgress.item_id))
+      .where(and(isNotNull(itemProgress.due_at), eq(itemsT.mode, body.mode), eq(itemsT.active, true)))
+      .orderBy(asc(itemProgress.due_at))
       .limit(Math.ceil(target / 2));
-    const dueItems = (due ?? []).map((r) => r.items as unknown as Item);
 
     // 2) New items (never attempted), easiest levels first with variety.
-    const { data: seen } = await supabase.from("item_progress").select("item_id").eq("user_id", user.id);
-    const seenIds = new Set((seen ?? []).map((r) => r.item_id as string));
-    const { data: all, error } = await supabase
-      .from("items")
-      .select(ITEM_COLUMNS)
-      .eq("mode", body.mode)
-      .eq("active", true)
+    const seen = await db.select({ item_id: itemProgress.item_id }).from(itemProgress);
+    const seenIds = new Set(seen.map((r) => r.item_id));
+    const all: Item[] = await db
+      .select(itemColumns)
+      .from(itemsT)
+      .where(and(eq(itemsT.mode, body.mode), eq(itemsT.active, true)))
       .limit(1000);
-    if (error) throw error;
-    const fresh = (all ?? []).filter((i) => !seenIds.has(i.id)) as Item[];
+    const fresh = all.filter((i) => !seenIds.has(i.id));
     const byLevel = [1, 2, 3, 4, 5].flatMap((lvl) => shuffle(fresh.filter((i) => i.level === lvl)));
     // Take from the lowest available levels but mix in up to one level above.
     const newItems = shuffle(byLevel.slice(0, Math.max(0, target - dueItems.length) * 2)).slice(
@@ -68,16 +67,14 @@ export async function POST(req: Request) {
     let items = spreadSituations(shuffle([...dueItems, ...newItems]));
     if (items.length === 0) {
       // Everything mastered: recycle random items so the session still works.
-      items = shuffle((all ?? []) as Item[]).slice(0, target);
+      items = shuffle(all).slice(0, target);
     }
     if (items.length === 0) throw new HttpError(409, "V databázi zatím nejsou žádné položky.");
 
-    const { data: session, error: sErr } = await supabase
-      .from("sessions")
-      .insert({ mode: body.mode, input_mode: body.inputMode, planned_minutes: body.minutes })
-      .select("id, started_at")
-      .single();
-    if (sErr) throw sErr;
+    const [session] = await db
+      .insert(schema.sessions)
+      .values({ mode: body.mode, input_mode: body.inputMode, planned_minutes: body.minutes })
+      .returning({ id: schema.sessions.id, started_at: schema.sessions.started_at });
 
     return NextResponse.json({
       sessionId: session.id,
