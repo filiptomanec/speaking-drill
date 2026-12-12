@@ -1,0 +1,66 @@
+// Central configuration. Model ids and prompt versions live here so they can be
+// swapped without touching call sites. Every attempt stores the values it used.
+
+export const MODELS = {
+  grader: process.env.GRADER_MODEL ?? "claude-sonnet-5-5",
+  disputeGrader: process.env.DISPUTE_MODEL ?? "claude-opus-5-5",
+  contentGenerator: process.env.CONTENT_MODEL ?? "claude-opus-5-5",
+  transcriber: "deepgram/nova-3",
+} as const;
+
+export const GRADER_PROMPT_VERSION = "grader-v1";
+export const CONTENT_PROMPT_VERSION = "content-v1";
+
+/** Safety net against a runaway loop: max gradings (incl. disputes) per day. */
+export const DAILY_GRADE_LIMIT = Number(process.env.DAILY_GRADE_LIMIT ?? 300);
+
+/** Gap between two words counted as a pause (raw word timings are stored). */
+export const PAUSE_THRESHOLD_MS = 700;
+
+/** "Včas" thresholds. Raw timings are stored, so these can change later. */
+export const ON_TIME = {
+  // Quick answer: latency from end of question audio to first word.
+  quickAnswerVoiceFirstWordMs: 3500,
+  quickAnswerTextFirstKeyMs: 8000,
+  // Translation: total time (incl. reading) per reference word.
+  translationVoiceMsPerRefWord: 1200,
+  translationTextMsPerRefWord: 3000,
+} as const;
+
+/** Rough average time one item takes, used to size a session. */
+export const SECONDS_PER_ITEM = { quick_answer: 75, translation: 50 } as const;
+
+export const SESSION_MINUTES = [5, 10, 20, 30] as const;
+export type SessionMinutes = (typeof SESSION_MINUTES)[number];
+
+export type Mode = "quick_answer" | "translation";
+export type InputMode = "voice" | "text";
+
+/** Jargon passed to Deepgram keyterm prompting. */
+export const KEYTERMS = [
+  "RTK Query",
+  "Redux Toolkit",
+  "Nx",
+  "monorepo",
+  "React Native",
+  "Expo",
+  "TypeScript",
+  "Next.js",
+  "Figma",
+  "Jira",
+  "standup",
+  "pull request",
+  "code review",
+  "backend",
+  "frontend",
+  "API",
+  "endpoint",
+  "Maestro",
+  "Jest",
+  "sprint",
+  "product owner",
+  "deployment",
+  "hotfix",
+  "regression",
+  "refactor",
+];
