@@ -5,7 +5,7 @@ import { HttpError } from "@/lib/auth";
 import { DAILY_GRADE_LIMIT, DAILY_TRANSCRIBE_LIMIT, DAILY_TTS_LIMIT } from "@/lib/config";
 import type { Item } from "@/lib/types";
 
-const { items, attempts, disputes, itemProgress, apiUsage, monologueTakes } = schema;
+const { items, attempts, disputes, itemProgress, apiUsage, monologueTakes, conversations, conversationTurns } = schema;
 
 /** Columns the app needs from an item (matches the `Item` type). */
 export const itemColumns = {
@@ -38,7 +38,7 @@ function startOfTodayUtc() {
 /** Throws 429 when the daily grading cap is reached. */
 export async function assertGradeBudget() {
   const since = startOfTodayUtc();
-  const [[a], [d], [m]] = await Promise.all([
+  const [[a], [d], [m], [ct], [ce]] = await Promise.all([
     db
       .select({ n: count() })
       .from(attempts)
@@ -48,8 +48,13 @@ export async function assertGradeBudget() {
       .select({ n: count() })
       .from(monologueTakes)
       .where(and(isNotNull(monologueTakes.ai_model), gte(monologueTakes.created_at, since))),
+    db
+      .select({ n: count() })
+      .from(conversationTurns)
+      .where(and(isNotNull(conversationTurns.ai_model), gte(conversationTurns.answered_at, since))),
+    db.select({ n: count() }).from(conversations).where(gte(conversations.evaluated_at, since)),
   ]);
-  const used = a.n + d.n + m.n;
+  const used = a.n + d.n + m.n + ct.n + ce.n;
   if (used >= DAILY_GRADE_LIMIT) {
     throw new HttpError(429, `Denní limit hodnocení (${DAILY_GRADE_LIMIT}) je vyčerpaný.`);
   }

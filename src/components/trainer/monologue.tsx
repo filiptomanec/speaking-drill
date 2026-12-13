@@ -357,8 +357,8 @@ function Reminder({ prompt, feedback }: { prompt: MonologuePrompt; feedback: Coa
   );
 }
 
-const num = (v: number | null | undefined, digits = 0) => (v == null ? "–" : digits ? v.toFixed(digits).replace(".", ",") : String(Math.round(v)));
-const diff = (a: number | null | undefined, b: number | null | undefined) => (a != null && b != null ? a - b : null);
+export const num = (v: number | null | undefined, digits = 0) => (v == null ? "–" : digits ? v.toFixed(digits).replace(".", ",") : String(Math.round(v)));
+export const diff = (a: number | null | undefined, b: number | null | undefined) => (a != null && b != null ? a - b : null);
 
 /** Tempo, pauses inside a sentence, the run between pauses; with changes against another take. */
 function TakeStats({ m, vs }: { m: TakeMetrics; vs?: TakeMetrics }) {
@@ -386,7 +386,7 @@ function TakeStats({ m, vs }: { m: TakeMetrics; vs?: TakeMetrics }) {
   );
 }
 
-function Stat({ label, value, unit, delta }: { label: string; value: string; unit: string; delta?: ReactNode }) {
+export function Stat({ label, value, unit, delta }: { label: string; value: string; unit: string; delta?: ReactNode }) {
   return (
     <div className="border-t border-ink pt-2">
       <p className="cap">{label}</p>

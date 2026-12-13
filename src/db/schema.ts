@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { ConversationSummary, Evaluation, TurnMetrics } from "@/lib/conversation";
 import type { CoachFeedback, RoundReview, TakeMetrics } from "@/lib/monologue";
 import type { Grade, MeaningUnit, TypingData, AttemptMetrics } from "@/lib/types";
 import type { TranscriptWord } from "@/lib/transcription/types";
@@ -263,5 +264,57 @@ export const monologueTakes = pgTable(
     uniqueIndex("monologue_takes_round_take_idx").on(t.round_id, t.take),
     index("monologue_takes_created_idx").on(t.created_at),
     check("monologue_takes_take_check", sql`${t.take} between 1 and 3`),
+  ],
+);
+
+/**
+ * "Rozhovor": a spoken conversation with an AI interviewer or colleague (follow-up questions,
+ * feedback only at the end). Kept apart from the sentence tables like the monologue rounds.
+ */
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    scenario_id: text("scenario_id").notNull(),
+    topic: text("topic", { enum: ["interview", "team"] }).notNull(),
+    situation: text("situation").notNull(),
+    title: text("title").notNull(),
+    started_at: ts("started_at").notNull().defaultNow(),
+    finished_at: ts("finished_at"),
+    summary: jsonb("summary").$type<ConversationSummary | null>(),
+    evaluation: jsonb("evaluation").$type<Evaluation | null>(),
+    ai_model: text("ai_model"),
+    ai_prompt_version: text("ai_prompt_version"),
+    ai_error: text("ai_error"),
+    /** Set when the evaluation ran (a paid call), for the daily cap. */
+    evaluated_at: ts("evaluated_at"),
+  },
+  (t) => [index("conversations_started_idx").on(t.started_at)],
+);
+
+/** One question and his answer. A row is created with the question; the answer fills it in. */
+export const conversationTurns = pgTable(
+  "conversation_turns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversation_id: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    n: smallint("n").notNull(),
+    question: text("question").notNull(),
+    answer_text: text("answer_text"),
+    transcript_words: jsonb("transcript_words").$type<TranscriptWord[] | null>(),
+    recording_offset_ms: integer("recording_offset_ms"),
+    metrics: jsonb("metrics").$type<TurnMetrics | null>(),
+    reaction_ms: integer("reaction_ms"),
+    words_per_minute: doublePrecision("words_per_minute"),
+    answered_at: ts("answered_at"),
+    /** Set when this answer started a paid AI call (the next question), for the daily cap. */
+    ai_model: text("ai_model"),
+    created_at: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("conversation_turns_conv_n_idx").on(t.conversation_id, t.n),
+    index("conversation_turns_answered_idx").on(t.answered_at),
   ],
 );

@@ -36,6 +36,13 @@
       "when": 1797155588491,
       "tag": "0004_monologue",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797157666901,
+      "tag": "0005_conversation",
+      "breakpoints": true
     }
   ]
 }

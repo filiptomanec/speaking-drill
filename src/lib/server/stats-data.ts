@@ -118,3 +118,36 @@ export async function loadMonologueRounds(limit = 8): Promise<MonologueRow[]> {
     };
   });
 }
+
+export type ConversationRow = {
+  startedAt: string;
+  title: string;
+  turns: number;
+  medianReactionMs: number | null;
+  medianWpm: number | null;
+  goalsCovered: number | null;
+  goals: number | null;
+};
+
+/** The last finished "Rozhovor" conversations, newest first. */
+export async function loadConversations(limit = 8): Promise<ConversationRow[]> {
+  await requirePageOwner();
+  const c = schema.conversations;
+  const rows = await db
+    .select({ started_at: c.started_at, title: c.title, summary: c.summary, evaluation: c.evaluation })
+    .from(c)
+    .where(isNotNull(c.finished_at))
+    .orderBy(desc(c.started_at))
+    .limit(limit);
+  return rows
+    .filter((r) => (r.summary?.turns ?? 0) > 0)
+    .map((r) => ({
+      startedAt: r.started_at.toISOString(),
+      title: r.title,
+      turns: r.summary!.turns,
+      medianReactionMs: r.summary!.medianReactionMs,
+      medianWpm: r.summary!.medianWpm,
+      goalsCovered: r.evaluation ? r.evaluation.goals_covered.filter(Boolean).length : null,
+      goals: r.evaluation ? r.evaluation.goals_covered.length : null,
+    }));
+}

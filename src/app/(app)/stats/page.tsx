@@ -7,7 +7,7 @@ import { LogoutButton } from "@/components/logout-button";
 import { SegmentedLinks } from "@/components/segmented";
 import { WeekChart } from "@/components/week-chart";
 import { dayLabel, formatPct, formatSeconds, type WeekStat, weeklyStats } from "@/lib/stats";
-import { loadFocus, loadMonologueRounds, loadStatAttempts } from "@/lib/server/stats-data";
+import { loadConversations, loadFocus, loadMonologueRounds, loadStatAttempts } from "@/lib/server/stats-data";
 import { situationName } from "@/lib/situations";
 import { runFocusInsight } from "@/lib/server/focus";
 import { fakesEnabled } from "@/lib/test-mode";
@@ -98,6 +98,7 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
       {input === "voice" && (
         <Suspense fallback={null}>
           <Monologue />
+          <Conversations />
         </Suspense>
       )}
 
@@ -179,6 +180,30 @@ async function Monologue() {
         ))}
       </ul>
       <p className="mt-2 text-xs text-muted">První → třetí pokus. Pokrok poznáš podle prvního pokusu: každé kolo je nové téma.</p>
+    </section>
+  );
+}
+
+async function Conversations() {
+  const rows = await loadConversations(8);
+  if (!rows.length) return null;
+  const sec = (ms: number | null) => (ms == null ? "–" : `${(ms / 1000).toFixed(1).replace(".", ",")} s`);
+  return (
+    <section className="anim-up mt-7">
+      <p className="cap">Rozhovor · reakce a cíle</p>
+      <ul className="mt-1.5">
+        {rows.map((r) => (
+          <li key={r.startedAt} className="flex items-baseline gap-3 border-b border-line py-2 text-[15px]">
+            <span className="w-14 flex-none text-[13px] text-muted">{dayLabel(new Date(r.startedAt))}</span>
+            <span className="min-w-0 flex-1 truncate text-muted" title={r.title}>
+              {r.title.replace(/^.*? · /, "")}
+            </span>
+            <span className="flex-none tabular-nums">{sec(r.medianReactionMs)}</span>
+            <span className="w-10 flex-none text-right text-[13px] text-muted tabular-nums">{r.goals ? `${r.goalsCovered}/${r.goals}` : ""}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">Reakce: medián od konce otázky po tvoje první slovo, méně je lépe. Vpravo kolik cílů rozhovoru jsi pokryl.</p>
     </section>
   );
 }

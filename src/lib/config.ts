@@ -5,6 +5,8 @@ export const MODELS = {
   grader: process.env.GRADER_MODEL ?? "claude-sonnet-5-5",
   disputeGrader: process.env.DISPUTE_MODEL ?? "claude-opus-5-5",
   contentGenerator: process.env.CONTENT_MODEL ?? "claude-opus-5-5",
+  /** "Rozhovor": the interviewer's next question (every answer waits for it, so: low effort). */
+  interviewer: process.env.INTERVIEWER_MODEL ?? "claude-sonnet-5-5",
   transcriber: "deepgram/nova-3",
 } as const;
 
@@ -12,8 +14,10 @@ export const GRADER_PROMPT_VERSION = "grader-v5";
 export const CONTENT_PROMPT_VERSION = "content-v1";
 /** "Třikrát rychleji": the coach after take 1 and the review after take 3. */
 export const MONOLOGUE_PROMPT_VERSION = "monologue-v1";
+/** "Rozhovor": the interviewer and the evaluation at the end. */
+export const CONVERSATION_PROMPT_VERSION = "conversation-v1";
 
-/** Safety net against a runaway loop: max gradings (incl. disputes and "Třikrát rychleji" AI calls) per day. */
+/** Safety net against a runaway loop: max gradings (incl. disputes and the AI calls of "Třikrát rychleji" and "Rozhovor") per day. */
 export const DAILY_GRADE_LIMIT = Number(process.env.DAILY_GRADE_LIMIT ?? 300);
 
 /** Longest answer the API accepts (a 90 s recording is well under 2 000 characters). */

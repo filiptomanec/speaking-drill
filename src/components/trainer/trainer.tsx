@@ -5,9 +5,11 @@ import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from 
 import { Icon, type Outcome } from "@/components/ink";
 import { Segmented } from "@/components/segmented";
 import { type InputMode, type Mode, SECONDS_PER_ITEM, SESSION_MINUTES } from "@/lib/config";
+import type { StartConversationResponse } from "@/lib/conversation";
 import { MONOLOGUE_TOPICS, type MonologueTopic, topicName } from "@/lib/monologue";
 import type { Item } from "@/lib/types";
 import { Drill, PracticeChip, type ReviewRecord, ReviewView } from "./drill";
+import { ConversationDrill } from "./conversation";
 import { MonologueDrill, type RoundStart } from "./monologue";
 import { Summary, type SessionSummary } from "./summary";
 import { updateSettings, useSettings } from "./settings";
@@ -105,6 +107,10 @@ export function Trainer({
   const [monologue, setMonologue] = useState(false);
   /** A "Třikrát rychleji" round is running. */
   const [round, setRound] = useState<RoundStart | null>(null);
+  /** The "Rozhovor" start screen is open. */
+  const [conversation, setConversation] = useState(false);
+  /** A "Rozhovor" is running. */
+  const [talk, setTalk] = useState<StartConversationResponse | null>(null);
 
   // localStorage and the address are only available after hydration.
   useEffect(() => {
@@ -135,13 +141,13 @@ export function Trainer({
 
   // Lock page scroll behind the full-screen drill.
   useEffect(() => {
-    if (!running && !summary && !round) return;
+    if (!running && !summary && !round && !talk) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [running, summary, round]);
+  }, [running, summary, round, talk]);
 
   async function start(inputMode: InputMode = practice?.inputMode ?? prefs.inputMode) {
     setError(null);
@@ -216,6 +222,40 @@ export function Trainer({
     } finally {
       setStarting(false);
     }
+  }
+
+  async function startConversation() {
+    setError(null);
+    setStarting(true);
+    unlockTts();
+    unlockAudio();
+    try {
+      try {
+        await recorder.ensureStream();
+      } catch {
+        throw new Error("Nemám přístup k mikrofonu. Povol ho v prohlížeči.");
+      }
+      const res = await fetch("/api/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: prefs.topic }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `Chyba ${res.status}`);
+      setTalk(json as StartConversationResponse);
+    } catch (e) {
+      recorder.release();
+      setTalk(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  function endConversation() {
+    recorder.release();
+    setTalk(null);
+    router.refresh();
   }
 
   function endMonologue() {
@@ -305,6 +345,18 @@ export function Trainer({
           <div className="flex min-h-dvh items-center justify-center font-serif text-xl text-muted">Vybírám další téma…</div>
         ) : (
           <MonologueDrill key={round.roundId} round={round} recorder={recorder} onEnd={endMonologue} onAgain={() => void startMonologue()} />
+        )}
+      </Overlay>
+    );
+  }
+
+  if (talk) {
+    return (
+      <Overlay>
+        {starting ? (
+          <div className="flex min-h-dvh items-center justify-center font-serif text-xl text-muted">Připravuji další rozhovor…</div>
+        ) : (
+          <ConversationDrill key={talk.conversationId} start={talk} recorder={recorder} onEnd={endConversation} onAgain={() => void startConversation()} />
         )}
       </Overlay>
     );
@@ -431,6 +483,54 @@ export function Trainer({
     );
   }
 
+  if (conversation && !practice) {
+    return (
+      <div className="flex flex-1 flex-col pt-6 sm:pt-12">
+        <section className="flex flex-1 flex-col sm:max-w-[560px]">
+          <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Rozhovor</h1>
+          <p className="anim-up mt-2 text-[15px] text-muted">
+            Pohovor nebo pracovní hovor s AI. Uslyšíš otázku a hned odpovídáš, AI se doptává na to, co řekneš. Během hovoru tě nikdo neopravuje, hodnocení
+            dostaneš až na konci: jestli jsi odpovídal k věci, věty k opravě, fráze na příště a jak rychle reaguješ.
+          </p>
+          <div className="anim-up mt-5 flex flex-col gap-2">
+            <p id="seg-talk-topic" className="cap">
+              Téma
+            </p>
+            <Segmented
+              label="Téma"
+              labelledBy="seg-talk-topic"
+              options={MONOLOGUE_TOPICS.map((t) => ({ value: t, label: topicName(t) }))}
+              value={prefs.topic}
+              onChange={(t) => update({ topic: t })}
+            />
+            <p className="text-[13px] text-muted">4–6 otázek, asi 5 minut. Hlasem, se sluchátky je to nejpřirozenější.</p>
+          </div>
+          {error && <p className="mt-4 text-sm text-bad">{error}</p>}
+          <div className="mt-auto flex flex-col gap-2 pt-6 sm:mt-6 sm:pt-0">
+            <button
+              type="button"
+              onClick={() => void startConversation()}
+              disabled={starting}
+              className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60 sm:w-[280px]"
+            >
+              {starting ? "Připravuji…" : "Začít rozhovor"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setConversation(false);
+              }}
+              className="min-h-11 text-[14px] text-muted underline underline-offset-4 sm:w-[280px]"
+            >
+              Běžný trénink
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   if (practice) {
     return (
       <div className="flex flex-1 flex-col pt-6 sm:pt-12">
@@ -536,6 +636,20 @@ export function Trainer({
           <span>
             <span className="block text-[15px] font-semibold">Třikrát rychleji</span>
             <span className="block text-[13px] text-muted">Jedna delší odpověď třikrát za sebou: 90, 60 a 45 s.</span>
+          </span>
+          <Icon name="chev" className="h-5 w-5 flex-none text-muted" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setConversation(true);
+          }}
+          className="anim-up flex min-h-14 w-full items-center justify-between gap-3 border-b border-line py-2.5 text-left sm:max-w-[560px]"
+        >
+          <span>
+            <span className="block text-[15px] font-semibold">Rozhovor</span>
+            <span className="block text-[13px] text-muted">Pohovor nebo meeting s AI, která se doptává. Hodnocení na konci.</span>
           </span>
           <Icon name="chev" className="h-5 w-5 flex-none text-muted" />
         </button>
