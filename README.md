@@ -1,183 +1,117 @@
+<div align="center">
+
 # Speaking Drill
 
-Osobní PWA pro trénink mluvené angličtiny: rychlá odpověď na otázku a bleskový překlad české pracovní věty.
+[![CI](https://github.com/filiptomanec/english-training-app/actions/workflows/ci.yml/badge.svg)](https://github.com/filiptomanec/english-training-app/actions/workflows/ci.yml)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs)
+![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-grading-d97757?logo=anthropic&logoColor=white)
 
-- Produkce: https://english.filiptomanec.cz (přístup jen s heslem z `APP_PASSWORD`; záložní adresa https://english-training-app-two.vercel.app)
-- Stack:
-  - Next.js 16 (App Router, Cache Components)
-  - Neon Postgres + Drizzle
-  - Claude API (hodnocení, obsah)
-  - Deepgram Nova-3 (přepis)
+<img src="docs/images/hero.png" alt="Speaking Drill on a MacBook and an iPhone: a graded answer with two corrections and the sentence to say instead" width="100%">
 
-## Jak probíhá trénink
+</div>
 
-Vzhled „Tah perem“: papír, inkoust a jedna modrá. Hýbe se jen inkoust: čára dole, přeškrtnutí, podtržení a značka verdiktu.
+## What it is
 
-- **Spodní zóna je na všech obrazovkách tréninku stejná:** jedno slovo stavu („Poslouchej…“, „Mluv“, „Hodnotím…“, „Teď ty“, „Sedí“), inkoustová čára a jedno velké tlačítko. Čára ukazuje, co se děje: při čtení po ní běží tečka, při nahrávání kreslí hlas, při hodnocení se posouvá čárkovaná, po úspěchu udělá oblouk, při potížích se zlomí. Tlačítko mění tvar (přeskočit, zastavit, čekat, nahrát, dál). Když přejde na další větu samo, ukazuje to kruh odpočtu kolem tlačítka.
-- **Hlavička:** zavřít, průběh po větách (každý dílek si nese výsledek dané věty), zbývající čas, zvuk.
-- **Po odpovědi** se výchozí zpětná vazba vejde na jednu obrazovku telefonu. Obsahuje:
-  - původní větu nebo otázku drobným písmem;
-  - kreslenou značku a verdikt (Splněno / Nesplněno, případně okrové „pomalu“) a nejvýš jeden krátký řádek, když nesedí význam;
-  - jeho větu s nejvýš dvěma přeškrtnutými chybami (krátká oprava je nad slovem, dlouhou ukáže až cílová věta);
-  - jednu cílovou větu „Řekni to takhle“, která se při přehrávání podtrhává;
-  - „Podrobnosti“ vlevo od hlavního tlačítka.
+Speaking Drill is a personal PWA for practising the English you actually need at work: standups, code reviews, estimates, incidents and job interviews. It's built for a Czech developer, so the interface and the explanations are in Czech, and the sentences are about everyday work in a software team.
 
-  Tip „Zapamatuj si“, vysvětlení chyb, idiomatičtější verze, příklad kolegy, čísla o rychlosti, „Nesouhlasím“ a „Tohle jsem neřekl“ jsou v panelu „Podrobnosti“ (na telefonu vyjede zespodu).
-- **Hlasový režim:** aplikace cílovou větu přečte, pípne a sama nahraje zopakování, které po krátké pauze ukončí. Po povedeném zopakování přejde asi za 1 s na další větu, po dvou nepovedených nabídne pokračovat.
-- **Hlavní odpověď** se ukončuje vždy ručně, protože pauzy na přemýšlení se měří.
-- **Správná a přirozená odpověď:** zopakování odpadá a další věta přijde sama asi za 2,5 s. Jakákoli interakce automatický přechod zastaví.
-- **Mezerník** (a Enter mimo psaní) je všude hlavní akce.
-- **Animace** nikdy nezdržují: nic nečeká, až doběhnou, a do měření času nezasahují. Při zapnutém „omezit pohyb“ v systému se nic nekreslí ani nesouvá, vše se jen krátce objeví.
-- **Zvuky** generuje Web Audio:
-  - signál „mluv“;
-  - cvaknutí při konci nahrávky;
-  - tři tóny verdiktu;
-  - potvrzení zopakování;
-  - akord na konci session.
+Every session is a series of short drills:
 
-  Vypínač je v hlavičce cvičení a pod „Zvuk a automatika“ na úvodní obrazovce, kde jde vypnout i automatické čtení a nahrávání. Vypíná všechny zvuky i vibrace. Délka signálu se do latence nepočítá.
-- **Shrnutí** ukazuje skóre, řádek značek po větách a srovnání s minulou session stejného druhu (šipka ukazuje skutečný směr, zelená znamená zlepšení).
+- **Flash translation**: a Czech sentence from work appears, and you say it in English.
+- **Quick answer**: a colleague asks you a question, and you answer it in a few sentences.
 
-## Co musíš nastavit sám
+You answer **by voice** (Deepgram transcribes it) or **by typing**. Claude grades the answer for meaning, grammar and naturalness. You then get one sentence to say instead, and you repeat it until it sounds right.
 
-Všechno patří **jen** do server env, nikdy s prefixem `NEXT_PUBLIC_`:
+## Highlights
 
-| Proměnná | Co to je | Kde ji vzít |
-|---|---|---|
-| `APP_PASSWORD` | heslo pro přihlášení do aplikace | vymysli si ho (dlouhé, nikde jinde nepoužité) |
-| `ANTHROPIC_API_KEY` | hodnocení a generování vět | platform.claude.com → API keys, ideálně ve vlastním workspace (viz níže) |
-| `DEEPGRAM_API_KEY` | přepis řeči | console.deepgram.com → API Keys |
+- **Feedback that fits on one phone screen.** You get the verdict, at most two crossed-out mistakes with their corrections, and a single sentence to say instead. Explanations, a more idiomatic version and speed numbers wait under *Details*.
+- **Fluency is measured as well as correctness.** The app tracks how long you take to start speaking, how fast you speak, your pauses and your filler words. A correct answer that comes too slowly is marked as slow and doesn't count toward your weekly score.
+- **Hands-free voice mode.** The app reads the target sentence aloud, beeps, records your repeat, notices when you stop talking and moves on to the next sentence.
+- **Focus on your own mistakes.** Every week the stats page groups your errors into three cards (for example articles, prepositions, tenses). Each card shows real examples from your answers and a button that starts practice on exactly those sentences.
+- **Missed sentences come back.** Sentences you got wrong are repeated in later sessions until you get them right.
+- **You can push back on the grade.** *I disagree* asks a stronger model for a second opinion, and *I didn't say that* excludes an answer the transcription got wrong.
+- **The design gets out of the way.** The look is paper, ink and one blue, with ink-line animations that never make you wait. Space is the main action everywhere, and the app respects *reduce motion*.
 
-1. **Lokálně:** vlož je do `.env.local`. Řádky už tam jsou připravené a soubor je v `.gitignore`.
-2. **Na Vercelu:**
-   - Otevři Project `english-training-app` → Settings → Environment Variables.
-   - Přidej proměnné pro Production (a Preview, pokud chceš).
-   - Pak udělej Redeploy, nebo pushni commit.
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/iphone-home.png" width="240" alt="Session setup: length, mode and voice or text"><br><sub>Pick a length and a mode</sub></td>
+    <td align="center"><img src="docs/images/iphone-drill-question.png" width="240" alt="A Czech work sentence to translate"><br><sub>Say it in English</sub></td>
+    <td align="center"><img src="docs/images/iphone-drill-feedback.png" width="240" alt="Graded answer with corrections"><br><sub>See what to say instead</sub></td>
+  </tr>
+</table>
 
-   Případně z terminálu:
+## Tech stack
+
+| | |
+|---|---|
+| App | Next.js 16 (App Router, Cache Components), React 19, Tailwind CSS 4, installable PWA |
+| Data | Postgres on Neon, Drizzle ORM and migrations |
+| AI | Claude grades answers, gives second opinions and generates the sentence set (Batch API). Deepgram Nova-3 transcribes speech |
+| Auth | Single user: a password and an HMAC-signed httpOnly cookie, with per-IP rate limiting |
+| Tests | Vitest (unit, component, integration), Playwright (desktop Chromium and iPhone WebKit), axe accessibility checks |
+| Hosting | Vercel (Frankfurt) |
+
+## Try it locally in a minute, with no accounts
+
+The test setup includes an in-memory Postgres with the real migrations and 20 sample sentences, plus a fake grader and fake transcription. You can run the whole app on it with no API keys:
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm exec tsx tests/e2e/db-server.mts
+```
+
+In a second terminal:
+
+```bash
+DATABASE_URL=postgres://postgres@127.0.0.1:54329/postgres E2E_FAKES=1 APP_PASSWORD=demo SESSION_SECRET=$(openssl rand -hex 32) pnpm dev
+```
+
+Open <http://localhost:3000> and sign in with `demo`. The fakes switch on only with a database on localhost and never on Vercel.
+
+## Run it for real
+
+1. Copy `.env.example` to `.env.local` and fill in `DATABASE_URL`, `SESSION_SECRET`, `APP_PASSWORD`, `ANTHROPIC_API_KEY` and `DEEPGRAM_API_KEY`.
+2. Create the schema and load the starter sentences:
 
    ```bash
-   npx vercel env add APP_PASSWORD production
+   pnpm db:migrate && pnpm content:seed
    ```
 
-Změna `APP_PASSWORD` odhlásí všechna zařízení.
+3. Optionally, generate a full set of about 300 sentences with Claude. The script has a budget cap and a dry-run mode:
 
-`DATABASE_URL` a `SESSION_SECRET` už jsou nastavené lokálně i na Vercelu.
+   ```bash
+   pnpm content:generate --total 300 --rounds 5
+   ```
 
-### Claude bez placení navíc (kredity k Max/Ultra)
+4. Start the app with `pnpm dev`, or deploy to Vercel with the same environment variables.
 
-Webová aplikace nemůže oficiálně běžet na předplatném claude.ai, potřebuje API klíč. Předplatné Max a Ultra ale dává měsíční API kredity:
+The models, prompt versions and daily limits are in [`src/lib/config.ts`](src/lib/config.ts). Every attempt stores the model, the prompt version and the raw grader response.
 
-- Max: 100 USD měsíčně.
-- Ultra: 200 USD měsíčně.
-- Pro je nemá.
-
-Postup:
-
-1. **Aktivuj kredity:**
-   - claude.ai → Settings → Billing → sekce **API credits**.
-   - Vyber Console organizaci a potvrď podmínky.
-   - Kredity se objeví na platform.claude.com/spending/billing jako „Promotional credits“.
-   - Propadají na konci každého fakturačního období.
-2. **Vytvoř workspace a klíč:**
-   - Na platform.claude.com vytvoř workspace, třeba `speaking-drill`.
-   - Nastav mu **spend limit** pod výši kreditů.
-   - V tomto workspace vytvoř API klíč.
-3. **Bez kreditů se nic nestrhne z karty.** Když kredity dojdou, API vrací chybu, dokud nedokoupíš kredity nebo nezapneš auto-reload. Obojí nech vypnuté.
-
-## Obsah (~300 vět)
-
-V DB je teď 20 ručně napsaných vět (`content/seed.json`). Když máš `ANTHROPIC_API_KEY` v `.env.local`, spusť generování přes Batch API:
+## Tests
 
 ```bash
-pnpm content:generate --total 300 --rounds 5
+pnpm test        # unit, component and integration tests (Vitest, in-memory Postgres)
+pnpm test:e2e    # Playwright: desktop Chromium with a fake microphone, plus iPhone WebKit
+pnpm test:live   # real Claude and Deepgram: grader evaluation set, transcription (needs keys)
 ```
 
-- Pro náhled bez zápisu přidej `--dry-run`.
-- Každé kolo čeká na dokončení batche, obvykle pár minut.
-- Věty se ukládají do DB i do `content/generated.jsonl`.
-- Po každém kole skript vypíše tokeny a cenu z `usage`. Před kolem, které by mohlo přesáhnout rozpočet, skončí (`--max-usd`, výchozí 10).
+CI runs typecheck, lint, the tests, the build and the end-to-end tests on every push, fully offline and with no secrets.
 
-## Databáze
+## Project layout
 
-- Neon projekt `english-training-app` (Frankfurt, free tarif).
-- Schéma je v `src/db/schema.ts`.
-
-Po změně schématu:
-
-```bash
-pnpm db:generate
+```
+src/app/            routes: training, stats, login, API (sessions, attempts, tts, transcribe)
+src/components/     the trainer (drill, feedback, summary), ink animations, charts
+src/lib/grading/    grading prompt, Claude grader, fake grader
+src/lib/            metrics, stats, focus insights, auth, speech end detection
+scripts/            content generation (Batch API), seeding
+content/            starter and generated sentences
+drizzle/            SQL migrations
+tests/              unit, component, integration, e2e, live and smoke tests
 ```
 
-```bash
-pnpm db:migrate
-```
-
-Úvodní věty:
-
-```bash
-pnpm content:seed
-```
-
-## Vývoj
-
-```bash
-pnpm dev
-```
-
-```bash
-pnpm typecheck
-```
-
-```bash
-pnpm lint
-```
-
-- `GRADER=mock` v `.env.local` zapne falešného hodnotitele a přepis, aby šlo zkoušet UI bez klíčů. Na Vercelu a pod `NODE_ENV=production` se ignoruje.
-- Modely a verze promptů jsou v `src/lib/config.ts`. U každého pokusu se ukládá model, verze promptu i surová odpověď.
-- Denní limit hodnocení je 300 (`DAILY_GRADE_LIMIT`), denní limit přepisů nahrávek 600 (`DAILY_TRANSCRIBE_LIMIT`). Obojí počítá od půlnoci UTC.
-- Přihlášení:
-  - httpOnly cookie podepsaná HMAC na 180 dní, ověřuje ji `src/proxy.ts` i každá API routa.
-  - Po 5 špatných pokusech z jedné IP adresy za 15 minut se přihlášení z ní na chvíli zablokuje. Pojistka pro všechny adresy dohromady je 200 pokusů.
-
-## Testy
-
-Testy nikdy nesahají na produkční data. Používají databázi PGlite v paměti (skutečné migrace a 20 úvodních vět), falešného hodnotitele a falešný přepis. Heslo a `SESSION_SECRET` si pro každý běh vygenerují samy.
-
-```bash
-pnpm test
-```
-
-Spustí unit, komponentové a integrační testy (Vitest).
-
-```bash
-pnpm test:e2e
-```
-
-Playwright: aplikaci sestaví do `.next-e2e` (nekoliduje s `pnpm dev`) a spustí ji proti PGlite serveru z `tests/e2e/db-server.mts`. Projekty:
-
-- desktop Chromium 1280 px s falešným mikrofonem, který přehrává `tests/fixtures/answer.wav`;
-- iPhone 15 ve WebKitu, jen textové průchody.
-
-Falešné služby zapíná jen `E2E_FAKES=1` s lokální `DATABASE_URL` a mimo Vercel (`src/lib/test-mode.ts`).
-
-```bash
-pnpm test:live
-```
-
-Skutečný Claude a Deepgram s klíči z `.env.local`. Bez klíčů se testy přeskočí. Obsahuje:
-
-- hodnoticí sadu 26 označených odpovědí; výsledek se zapíše do `test-results/grader-eval.json`;
-- druhý názor;
-- přepis WAV nahrávek;
-- dvě generované věty (do databáze nezapisuje nic).
-
-Testy se platí z kreditů API, celkem jde o desítky centů.
-
-```bash
-pnpm test:smoke
-```
-
-Kouřový test produkce po nasazení. Přihlášení a jedna skutečně hodnocená věta proběhnou, jen když je v prostředí `SMOKE_PASSWORD` nebo `APP_PASSWORD`. Session se pak smaže přímo v databázi, takže ve statistikách nic nezůstane.
-
-CI (GitHub Actions, `.github/workflows/ci.yml`) při každém pushi spouští typecheck, lint, testy, build a e2e, všechno offline bez tajných klíčů.
+Detailed documentation in Czech (setup, content, database, tests) is in [docs/README.cs.md](docs/README.cs.md).

@@ -1,16 +1,17 @@
 // Smoke test of the deployed app. Run after each deploy: pnpm test:smoke
-// SMOKE_URL overrides the address. The login part needs the production password in
+// The address comes from SMOKE_URL (e.g. in .env.local); without it the test is skipped.
+// The login part needs the production password in
 // SMOKE_PASSWORD (or APP_PASSWORD in .env.local); it is read from the environment, never stored.
 // It answers one item with the real grader and then deletes that session directly in the
 // database (DATABASE_URL), so no test attempt stays in the stats.
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 
-const BASE = (process.env.SMOKE_URL ?? "https://english.filiptomanec.cz").replace(/\/$/, "");
+const BASE = (process.env.SMOKE_URL ?? "").replace(/\/$/, "");
 const PASSWORD = process.env.SMOKE_PASSWORD ?? process.env.APP_PASSWORD ?? "";
 const get = (path: string, init?: RequestInit) => fetch(`${BASE}${path}`, { redirect: "manual", ...init });
 
-describe("production, signed out", () => {
+describe.skipIf(!BASE)("production, signed out", () => {
   it("pages redirect to /login", async () => {
     for (const path of ["/", "/stats"]) {
       const res = await get(path);
@@ -35,7 +36,7 @@ describe("production, signed out", () => {
   });
 });
 
-describe("production, signed in", () => {
+describe.skipIf(!BASE)("production, signed in", () => {
   let cookie = "";
   let sessionId: string | null = null;
   let itemId: string | null = null;
