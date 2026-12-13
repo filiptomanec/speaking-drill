@@ -3,6 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+/** Sent when "Trénink" is tapped on the training page itself: the trainer closes a mode's start screen. */
+export const TRAINER_HOME_EVENT = "trainer:home";
+
+const goHome = (href: string, path: string) => {
+  if (href === "/" && path === "/") window.dispatchEvent(new Event(TRAINER_HOME_EVENT));
+};
+
 const LINKS = [
   { href: "/", label: "Trénink" },
   { href: "/stats", label: "Statistiky" },
@@ -18,6 +25,7 @@ export function TopNav() {
           <Link
             key={l.href}
             href={l.href}
+            onClick={() => goHome(l.href, path)}
             aria-current={active ? "page" : undefined}
             className={
               active
@@ -46,6 +54,7 @@ export function BottomNav() {
           <Link
             key={l.href}
             href={l.href}
+            onClick={() => goHome(l.href, path)}
             aria-current={active ? "page" : undefined}
             className={`flex min-h-11 items-center px-2 text-sm ${
               active ? "font-semibold text-ink underline underline-offset-4" : "text-muted"

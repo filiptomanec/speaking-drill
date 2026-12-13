@@ -9,6 +9,7 @@ import type { StartConversationResponse } from "@/lib/conversation";
 import { MONOLOGUE_TOPICS, type MonologueTopic, topicName } from "@/lib/monologue";
 import type { Item } from "@/lib/types";
 import { Drill, PracticeChip, type ReviewRecord, ReviewView } from "./drill";
+import { TRAINER_HOME_EVENT } from "@/components/nav";
 import { ConversationDrill } from "./conversation";
 import { MonologueDrill, type RoundStart } from "./monologue";
 import { Summary, type SessionSummary } from "./summary";
@@ -56,6 +57,23 @@ export function readPractice(search: string): Practice | null {
 /** "1 věta", "3 věty", "8 vět". */
 export function sentencesLabel(n: number) {
   return `${n} ${n === 1 ? "věta" : n >= 2 && n <= 4 ? "věty" : "vět"}`;
+}
+
+type Screen = "monologue" | "conversation";
+
+function readScreen(search: string): Screen | null {
+  const s = new URLSearchParams(search).get("screen");
+  return s === "monologue" || s === "conversation" ? s : null;
+}
+
+/** Back to the training start screen from a mode's start screen. */
+function BackLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="anim-up -ml-1.5 mb-2 flex min-h-11 items-center gap-1 self-start pr-3 text-[14px] text-muted">
+      <Icon name="back" className="h-5 w-5" />
+      Trénink
+    </button>
+  );
 }
 
 type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode; topic: MonologueTopic };
@@ -117,7 +135,32 @@ export function Trainer({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPrefs(loadPrefs());
     setPractice(readPractice(window.location.search));
+    applyScreen(readScreen(window.location.search));
+    // The back gesture closes a start screen; "Trénink" in the menu does too.
+    const onPop = () => applyScreen(readScreen(window.location.search));
+    const onHome = () => applyScreen(null);
+    window.addEventListener("popstate", onPop);
+    window.addEventListener(TRAINER_HOME_EVENT, onHome);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener(TRAINER_HOME_EVENT, onHome);
+    };
   }, []);
+  function applyScreen(s: Screen | null) {
+    setMonologue(s === "monologue");
+    setConversation(s === "conversation");
+  }
+  /** Opens the start screen of "Třikrát rychleji" or "Rozhovor" as its own history entry. */
+  function openScreen(s: Screen) {
+    setError(null);
+    applyScreen(s);
+    window.history.pushState(null, "", `?screen=${s}`);
+  }
+  function closeScreen() {
+    setError(null);
+    applyScreen(null);
+    if (readScreen(window.location.search)) window.history.replaceState(null, "", window.location.pathname);
+  }
   function leavePractice() {
     setPractice(null);
     window.history.replaceState(null, "", window.location.pathname);
@@ -439,6 +482,7 @@ export function Trainer({
     return (
       <div className="flex flex-1 flex-col pt-6 sm:pt-12">
         <section className="flex flex-1 flex-col sm:max-w-[560px]">
+          <BackLink onClick={closeScreen} />
           <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Třikrát rychleji</h1>
           <p className="anim-up mt-2 text-[15px] text-muted">
             Jedna otázka, delší odpověď. Řekneš ji třikrát za sebou: za 90, 60 a 45 vteřin. Obsah už máš vymyšlený, takže trénuješ jen to, jak ho rychle říct.
@@ -469,10 +513,7 @@ export function Trainer({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setError(null);
-                setMonologue(false);
-              }}
+              onClick={closeScreen}
               className="min-h-11 text-[14px] text-muted underline underline-offset-4 sm:w-[280px]"
             >
               Běžný trénink
@@ -487,6 +528,7 @@ export function Trainer({
     return (
       <div className="flex flex-1 flex-col pt-6 sm:pt-12">
         <section className="flex flex-1 flex-col sm:max-w-[560px]">
+          <BackLink onClick={closeScreen} />
           <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Rozhovor</h1>
           <p className="anim-up mt-2 text-[15px] text-muted">
             Pohovor nebo pracovní hovor s AI. Uslyšíš otázku a hned odpovídáš, AI se doptává na to, co řekneš. Během hovoru tě nikdo neopravuje, hodnocení
@@ -517,10 +559,7 @@ export function Trainer({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setError(null);
-                setConversation(false);
-              }}
+              onClick={closeScreen}
               className="min-h-11 text-[14px] text-muted underline underline-offset-4 sm:w-[280px]"
             >
               Běžný trénink
@@ -627,10 +666,7 @@ export function Trainer({
 
         <button
           type="button"
-          onClick={() => {
-            setError(null);
-            setMonologue(true);
-          }}
+          onClick={() => openScreen("monologue")}
           className="anim-up mt-1 flex min-h-14 w-full items-center justify-between gap-3 border-y border-line py-2.5 text-left sm:max-w-[560px]"
         >
           <span>
@@ -641,10 +677,7 @@ export function Trainer({
         </button>
         <button
           type="button"
-          onClick={() => {
-            setError(null);
-            setConversation(true);
-          }}
+          onClick={() => openScreen("conversation")}
           className="anim-up flex min-h-14 w-full items-center justify-between gap-3 border-b border-line py-2.5 text-left sm:max-w-[560px]"
         >
           <span>
