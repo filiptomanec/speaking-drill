@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -75,4 +75,46 @@ export async function loadHomeData() {
   const dueByMode: Partial<Record<Mode, number>> = {};
   for (const r of due) dueByMode[r.mode] = r.n;
   return { dueByMode, lastSession: last ?? null, itemCount };
+}
+
+export type MonologueRow = {
+  startedAt: string;
+  prompt: string;
+  situation: string;
+  firstWpm: number | null;
+  lastWpm: number | null;
+  firstMid: number | null;
+  lastMid: number | null;
+};
+
+/** Finished "Třikrát rychleji" rounds, newest first: first and last take of each. */
+export async function loadMonologueRounds(limit = 8): Promise<MonologueRow[]> {
+  await requirePageOwner();
+  const r = schema.monologueRounds;
+  const t = schema.monologueTakes;
+  const rounds = await db
+    .select({ id: r.id, started_at: r.started_at, prompt: r.prompt, situation: r.situation })
+    .from(r)
+    .where(isNotNull(r.finished_at))
+    .orderBy(desc(r.started_at))
+    .limit(limit);
+  if (!rounds.length) return [];
+  const takes = await db
+    .select({ round_id: t.round_id, take: t.take, wpm: t.words_per_minute, mid: t.mid_pauses_per_100 })
+    .from(t)
+    .where(inArray(t.round_id, rounds.map((x) => x.id)));
+  return rounds.map((x) => {
+    const mine = takes.filter((k) => k.round_id === x.id).sort((a, b) => a.take - b.take);
+    const first = mine[0];
+    const last = mine[mine.length - 1];
+    return {
+      startedAt: x.started_at.toISOString(),
+      prompt: x.prompt,
+      situation: x.situation,
+      firstWpm: first?.wpm ?? null,
+      lastWpm: last?.wpm ?? null,
+      firstMid: first?.mid ?? null,
+      lastMid: last?.mid ?? null,
+    };
+  });
 }

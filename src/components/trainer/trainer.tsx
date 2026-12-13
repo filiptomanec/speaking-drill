@@ -2,11 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
-import type { Outcome } from "@/components/ink";
+import { Icon, type Outcome } from "@/components/ink";
 import { Segmented } from "@/components/segmented";
 import { type InputMode, type Mode, SECONDS_PER_ITEM, SESSION_MINUTES } from "@/lib/config";
+import { MONOLOGUE_TOPICS, type MonologueTopic, topicName } from "@/lib/monologue";
 import type { Item } from "@/lib/types";
 import { Drill, PracticeChip, type ReviewRecord, ReviewView } from "./drill";
+import { MonologueDrill, type RoundStart } from "./monologue";
 import { Summary, type SessionSummary } from "./summary";
 import { updateSettings, useSettings } from "./settings";
 import { unlockAudio } from "./sounds";
@@ -54,11 +56,11 @@ export function sentencesLabel(n: number) {
   return `${n} ${n === 1 ? "věta" : n >= 2 && n <= 4 ? "věty" : "vět"}`;
 }
 
-type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode };
+type Prefs = { minutes: Minutes; mode: Mode; inputMode: InputMode; topic: MonologueTopic };
 const PREFS_KEY = "drill-prefs-v1";
 
 function loadPrefs(): Prefs {
-  const fallback: Prefs = { minutes: 10, mode: "translation", inputMode: "voice" };
+  const fallback: Prefs = { minutes: 10, mode: "translation", inputMode: "voice", topic: "interview" };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<Prefs>) } : fallback;
@@ -89,7 +91,7 @@ export function Trainer({
 }) {
   const router = useRouter();
   const recorder = useRecorder();
-  const [prefs, setPrefs] = useState<Prefs>({ minutes: 10, mode: "translation", inputMode: "voice" });
+  const [prefs, setPrefs] = useState<Prefs>({ minutes: 10, mode: "translation", inputMode: "voice", topic: "interview" });
   const [running, setRunning] = useState<Running | null>(null);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [starting, setStarting] = useState(false);
@@ -99,6 +101,10 @@ export function Trainer({
   /** The earlier sentence being looked at (null: the current one is on screen). */
   const [review, setReview] = useState<number | null>(null);
   const [practice, setPractice] = useState<Practice | null>(null);
+  /** The "Třikrát rychleji" start screen is open. */
+  const [monologue, setMonologue] = useState(false);
+  /** A "Třikrát rychleji" round is running. */
+  const [round, setRound] = useState<RoundStart | null>(null);
 
   // localStorage and the address are only available after hydration.
   useEffect(() => {
@@ -129,13 +135,13 @@ export function Trainer({
 
   // Lock page scroll behind the full-screen drill.
   useEffect(() => {
-    if (!running && !summary) return;
+    if (!running && !summary && !round) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [running, summary]);
+  }, [running, summary, round]);
 
   async function start(inputMode: InputMode = practice?.inputMode ?? prefs.inputMode) {
     setError(null);
@@ -182,6 +188,40 @@ export function Trainer({
     } finally {
       setStarting(false);
     }
+  }
+
+  async function startMonologue() {
+    setError(null);
+    setStarting(true);
+    unlockTts();
+    unlockAudio();
+    try {
+      try {
+        await recorder.ensureStream();
+      } catch {
+        throw new Error("Nemám přístup k mikrofonu. Povol ho v prohlížeči.");
+      }
+      const res = await fetch("/api/monologue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: prefs.topic }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? `Chyba ${res.status}`);
+      setRound(json as RoundStart);
+    } catch (e) {
+      recorder.release();
+      setRound(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  function endMonologue() {
+    recorder.release();
+    setRound(null);
+    router.refresh();
   }
 
   const finish = useCallback(async () => {
@@ -258,6 +298,18 @@ export function Trainer({
     );
   }
 
+  if (round) {
+    return (
+      <Overlay>
+        {starting ? (
+          <div className="flex min-h-dvh items-center justify-center font-serif text-xl text-muted">Vybírám další téma…</div>
+        ) : (
+          <MonologueDrill key={round.roundId} round={round} recorder={recorder} onEnd={endMonologue} onAgain={() => void startMonologue()} />
+        )}
+      </Overlay>
+    );
+  }
+
   if (running) {
     const item = running.items[running.index];
     const left = running.endsAt - (running.pausedAt ?? now);
@@ -330,6 +382,54 @@ export function Trainer({
     <DueNote due={dueByMode?.[prefs.mode] ?? 0} />
   );
   const mode = MODES.find((m) => m.id === prefs.mode) ?? MODES[0];
+
+  if (monologue && !practice) {
+    return (
+      <div className="flex flex-1 flex-col pt-6 sm:pt-12">
+        <section className="flex flex-1 flex-col sm:max-w-[560px]">
+          <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Třikrát rychleji</h1>
+          <p className="anim-up mt-2 text-[15px] text-muted">
+            Jedna otázka, delší odpověď. Řekneš ji třikrát za sebou: za 90, 60 a 45 vteřin. Obsah už máš vymyšlený, takže trénuješ jen to, jak ho rychle říct.
+            Po prvním pokusu dostaneš dvě opravy a fráze, které můžeš použít.
+          </p>
+          <div className="anim-up mt-5 flex flex-col gap-2">
+            <p id="seg-topic" className="cap">
+              Téma
+            </p>
+            <Segmented
+              label="Téma"
+              labelledBy="seg-topic"
+              options={MONOLOGUE_TOPICS.map((t) => ({ value: t, label: topicName(t) }))}
+              value={prefs.topic}
+              onChange={(t) => update({ topic: t })}
+            />
+            <p className="text-[13px] text-muted">Každé kolo je nová otázka. Hlasem, asi 5 minut.</p>
+          </div>
+          {error && <p className="mt-4 text-sm text-bad">{error}</p>}
+          <div className="mt-auto flex flex-col gap-2 pt-6 sm:mt-6 sm:pt-0">
+            <button
+              type="button"
+              onClick={() => void startMonologue()}
+              disabled={starting}
+              className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60 sm:w-[280px]"
+            >
+              {starting ? "Připravuji…" : "Začít · 3 pokusy"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setMonologue(false);
+              }}
+              className="min-h-11 text-[14px] text-muted underline underline-offset-4 sm:w-[280px]"
+            >
+              Běžný trénink
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   if (practice) {
     return (
@@ -424,6 +524,21 @@ export function Trainer({
         </div>
 
         <SoundSettings />
+
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setMonologue(true);
+          }}
+          className="anim-up mt-1 flex min-h-14 w-full items-center justify-between gap-3 border-y border-line py-2.5 text-left sm:max-w-[560px]"
+        >
+          <span>
+            <span className="block text-[15px] font-semibold">Třikrát rychleji</span>
+            <span className="block text-[13px] text-muted">Jedna delší odpověď třikrát za sebou: 90, 60 a 45 s.</span>
+          </span>
+          <Icon name="chev" className="h-5 w-5 flex-none text-muted" />
+        </button>
 
         {weekStrip && <div className="sm:hidden">{weekStrip}</div>}
 

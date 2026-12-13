@@ -156,7 +156,7 @@ const CONTRACTIONS: Record<string, string[]> = {
   "it'd": ["it", "would"],
 };
 
-function expand(ts: string[]) {
+export function expand(ts: string[]) {
   return ts.flatMap((t) => CONTRACTIONS[t] ?? [t]);
 }
 

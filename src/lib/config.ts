@@ -10,8 +10,10 @@ export const MODELS = {
 
 export const GRADER_PROMPT_VERSION = "grader-v5";
 export const CONTENT_PROMPT_VERSION = "content-v1";
+/** "Třikrát rychleji": the coach after take 1 and the review after take 3. */
+export const MONOLOGUE_PROMPT_VERSION = "monologue-v1";
 
-/** Safety net against a runaway loop: max gradings (incl. disputes) per day. */
+/** Safety net against a runaway loop: max gradings (incl. disputes and "Třikrát rychleji" AI calls) per day. */
 export const DAILY_GRADE_LIMIT = Number(process.env.DAILY_GRADE_LIMIT ?? 300);
 
 /** Longest answer the API accepts (a 90 s recording is well under 2 000 characters). */

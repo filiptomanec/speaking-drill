@@ -12,8 +12,10 @@ import {
   smallint,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { CoachFeedback, RoundReview, TakeMetrics } from "@/lib/monologue";
 import type { Grade, MeaningUnit, TypingData, AttemptMetrics } from "@/lib/types";
 import type { TranscriptWord } from "@/lib/transcription/types";
 
@@ -209,4 +211,57 @@ export const focusInsights = pgTable(
     error: text("error"),
   },
   (t) => [index("focus_insights_mode_created_idx").on(t.input_mode, t.created_at)],
+);
+
+/**
+ * "Třikrát rychleji": one longer answer said three times with less time each take. Kept apart
+ * from sessions and attempts, so the sentence stats, the review queue and "Na co se zaměřit"
+ * stay as they are. The prompt text is copied in, so a reworded prompt keeps its old rounds.
+ */
+export const monologueRounds = pgTable(
+  "monologue_rounds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    prompt_id: text("prompt_id").notNull(),
+    prompt: text("prompt").notNull(),
+    situation: text("situation").notNull(),
+    topic: text("topic", { enum: ["interview", "team"] }).notNull(),
+    started_at: ts("started_at").notNull().defaultNow(),
+    finished_at: ts("finished_at"),
+    /** After take 1: corrections, phrases and his outline. */
+    feedback: jsonb("feedback").$type<CoachFeedback | null>(),
+    /** After take 3: content kept, phrases used. */
+    review: jsonb("review").$type<RoundReview | null>(),
+    ai_model: text("ai_model"),
+    ai_prompt_version: text("ai_prompt_version"),
+    ai_error: text("ai_error"),
+  },
+  (t) => [index("monologue_rounds_started_idx").on(t.started_at)],
+);
+
+export const monologueTakes = pgTable(
+  "monologue_takes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    round_id: uuid("round_id")
+      .notNull()
+      .references(() => monologueRounds.id, { onDelete: "cascade" }),
+    take: smallint("take").notNull(),
+    limit_ms: integer("limit_ms").notNull(),
+    response_text: text("response_text").notNull().default(""),
+    transcript_words: jsonb("transcript_words").$type<TranscriptWord[] | null>(),
+    auto_stopped: boolean("auto_stopped").notNull().default(false),
+    metrics: jsonb("metrics").$type<TakeMetrics>().notNull(),
+    words_per_minute: doublePrecision("words_per_minute"),
+    mid_pauses_per_100: doublePrecision("mid_pauses_per_100"),
+    mean_run_words: doublePrecision("mean_run_words"),
+    /** Set when this take started a paid AI call (take 1: coach, take 3: review), for the daily cap. */
+    ai_model: text("ai_model"),
+    created_at: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("monologue_takes_round_take_idx").on(t.round_id, t.take),
+    index("monologue_takes_created_idx").on(t.created_at),
+    check("monologue_takes_take_check", sql`${t.take} between 1 and 3`),
+  ],
 );

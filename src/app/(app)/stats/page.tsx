@@ -7,7 +7,8 @@ import { LogoutButton } from "@/components/logout-button";
 import { SegmentedLinks } from "@/components/segmented";
 import { WeekChart } from "@/components/week-chart";
 import { dayLabel, formatPct, formatSeconds, type WeekStat, weeklyStats } from "@/lib/stats";
-import { loadFocus, loadStatAttempts } from "@/lib/server/stats-data";
+import { loadFocus, loadMonologueRounds, loadStatAttempts } from "@/lib/server/stats-data";
+import { situationName } from "@/lib/situations";
 import { runFocusInsight } from "@/lib/server/focus";
 import { fakesEnabled } from "@/lib/test-mode";
 
@@ -94,6 +95,12 @@ async function Stats({ searchParams }: { searchParams: PageProps<"/stats">["sear
       </section>
       <p className="mt-2 text-xs text-muted">Medián splněných odpovědí na nové věty · tempo ve slovech za minutu · šipka proti minulému týdnu</p>
 
+      {input === "voice" && (
+        <Suspense fallback={null}>
+          <Monologue />
+        </Suspense>
+      )}
+
       <details className="group mt-7 border-y border-line">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-[15px] [&::-webkit-details-marker]:hidden">
           Po týdnech
@@ -148,6 +155,32 @@ async function Focus({ input, now }: { input: "voice" | "text"; now?: Date }) {
   const { view, refresh, now: at } = await loadFocus(input, now);
   if (refresh) after(() => runFocusInsight(input, at));
   return <FocusSection view={view} input={input} />;
+}
+
+/** "Třikrát rychleji": the first take of each round (a new topic) is the real progress. */
+async function Monologue() {
+  const rows = await loadMonologueRounds(8);
+  if (!rows.length) return null;
+  const n = (v: number | null) => (v == null ? "–" : String(Math.round(v)));
+  return (
+    <section className="anim-up mt-7">
+      <p className="cap">Třikrát rychleji · slov za minutu</p>
+      <ul className="mt-1.5">
+        {rows.map((r) => (
+          <li key={r.startedAt} className="flex items-baseline gap-3 border-b border-line py-2 text-[15px]">
+            <span className="w-14 flex-none text-[13px] text-muted">{dayLabel(new Date(r.startedAt))}</span>
+            <span className="min-w-0 flex-1 truncate text-muted" title={r.prompt}>
+              {situationName(r.situation)}
+            </span>
+            <span className="flex-none tabular-nums">
+              {n(r.firstWpm)} <span className="text-muted">→</span> {n(r.lastWpm)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">První → třetí pokus. Pokrok poznáš podle prvního pokusu: každé kolo je nové téma.</p>
+    </section>
+  );
 }
 
 function weekLabel(w: WeekStat) {

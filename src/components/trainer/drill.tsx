@@ -80,7 +80,7 @@ type RepeatState =
   | { name: "noSpeech" }
   | { name: "micError" };
 
-async function postJson<T>(url: string, body?: unknown): Promise<T> {
+export async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -91,7 +91,7 @@ async function postJson<T>(url: string, body?: unknown): Promise<T> {
   return json as T;
 }
 
-async function transcribe(blob: Blob, mimeType: string) {
+export async function transcribe(blob: Blob, mimeType: string) {
   const res = await fetch("/api/transcribe", {
     method: "POST",
     headers: { "Content-Type": mimeType.split(";")[0] || "audio/webm" },
@@ -129,7 +129,7 @@ function isPrimaryKey(e: KeyboardEvent) {
   return true;
 }
 
-function usePrimaryKey(action: (() => void) | null) {
+export function usePrimaryKey(action: (() => void) | null) {
   const active = useContext(ActiveContext);
   const current = active ? action : null;
   const ref = useRef(current);
@@ -516,7 +516,7 @@ function AutoStopNote() {
   );
 }
 
-function SoundToggle() {
+export function SoundToggle() {
   const { sounds } = useSettings();
   return (
     <button
@@ -594,7 +594,7 @@ export function DrillHeader(props: {
  * The bottom zone, in the same place on every screen of the drill: one status word, the ink
  * line and the main button. It sticks to the bottom; on a very short screen the middle scrolls.
  */
-function BottomZone(props: {
+export function BottomZone(props: {
   word: ReactNode;
   wordTone?: "status" | "error";
   sub?: ReactNode;
@@ -633,7 +633,7 @@ function BottomZone(props: {
   );
 }
 
-function ZoneLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function ZoneLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" onClick={onClick} className="min-h-11 text-[13px] text-muted underline underline-offset-4">
       {children}
