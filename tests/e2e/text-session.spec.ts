@@ -42,7 +42,7 @@ for (const mode of ["Bleskový překlad", "Rychlá odpověď"] as const) {
     await expect(page.getByText(new RegExp(`splněno ${answered} z ${answered}`, "i"))).toBeVisible();
     await expect(page.getByText(/Rychlost se počítá jen u splněných odpovědí na nové věty\./)).toBeVisible();
     await page.getByRole("button", { name: "Hotovo" }).click();
-    await expect(page.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Co dnes potrénuješ?" })).toBeVisible();
   });
 }
 

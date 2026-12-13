@@ -2,13 +2,37 @@ import { expect, type Page } from "@playwright/test";
 
 export const PASSWORD = process.env.E2E_APP_PASSWORD!;
 
-/** Picks "Hlasem" / "Textem" until it reports checked (a click before hydration is lost). */
+const settingsDialog = (page: Page) => page.getByRole("dialog", { name: "Denní trénink" });
+
+/** Opens the settings panel of the start screen (a click before hydration is lost, so it retries). */
+export async function openSettings(page: Page) {
+  const dialog = settingsDialog(page);
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await page.getByRole("button", { name: "Změnit délku, režim a zvuk" }).click();
+    await expect(dialog).toBeVisible({ timeout: 500 });
+  }).toPass();
+}
+
+export async function closeSettings(page: Page) {
+  const dialog = settingsDialog(page);
+  if (!(await dialog.isVisible())) return;
+  await dialog.getByRole("button", { name: "Hotovo" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/**
+ * Picks "Hlasem" / "Textem" until it reports checked (a click before hydration is lost). On the
+ * start screen the choice is in the settings panel: it is opened and closed again.
+ */
 export async function chooseInput(page: Page, input: "Hlas" | "Text") {
   const button = page.getByRole("radio", { name: input === "Hlas" ? "Hlasem" : "Textem", exact: true });
+  const inPanel = await page.getByRole("button", { name: "Změnit délku, režim a zvuk" }).isVisible();
+  if (inPanel) await openSettings(page);
   await expect(async () => {
     await button.click();
     await expect(button).toHaveAttribute("aria-checked", "true", { timeout: 500 });
   }).toPass();
+  if (inPanel) await closeSettings(page);
 }
 
 /** The progress bar ("Věta 3 z 8"). */
@@ -23,8 +47,10 @@ export async function startSession(
 ): Promise<SessionItem[]> {
   await page.goto("/");
   await chooseInput(page, opts.input);
+  await openSettings(page);
   await page.getByRole("radio", { name: `${opts.minutes ?? 5} min` }).click();
   await page.getByRole("radio", { name: new RegExp(opts.mode) }).click();
+  await closeSettings(page);
   const created = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await page.getByRole("button", { name: /^Začít/ }).click();
   const items = ((await (await created).json()) as { items: SessionItem[] }).items;

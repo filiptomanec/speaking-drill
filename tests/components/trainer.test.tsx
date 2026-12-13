@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,6 +6,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 
 import { Trainer } from "@/components/trainer/trainer";
 import { deferred, installFakeAudio, installFakeMedia, item, liveStream, mockFetch, result } from "./utils";
+
+const SETTINGS = "Změnit délku, režim a zvuk";
 
 const summary = {
   attempts: 1,
@@ -23,7 +25,10 @@ const summary = {
   toReview: [],
 };
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -105,7 +110,7 @@ describe("ending a session", () => {
     await user.click(await screen.findByRole("button", { name: "Začít · 5 min" }));
     await user.click(await screen.findByRole("button", { name: "Ukončit trénink" }));
     expect(await screen.findByText(/Shrnutí se nepovedlo načíst \(db down\)\. Odpovědi jsou uložené\./)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Co dnes potrénuješ?" })).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 });
@@ -119,6 +124,7 @@ describe("home data streaming in (regression: choices lost when the data arrived
     });
     // Clicks inside an awaited act too: userEvent's own wrapper leaves React's retry of
     // the suspended part outside act, where it never flushes in jsdom.
+    await act(async () => screen.getByRole("button", { name: SETTINGS }).click());
     await act(async () => screen.getByRole("radio", { name: "5 min" }).click());
     expect(screen.getByRole("button", { name: "Začít · 5 min" })).toBeInTheDocument();
 
@@ -147,6 +153,7 @@ describe("the start screen", () => {
   it("three segmented choices work as radio groups with arrow keys, and the button says how long", async () => {
     mockFetch({});
     render(<Trainer />);
+    await userEvent.setup().click(screen.getByRole("button", { name: SETTINGS }));
     const minutes = screen.getByRole("radiogroup", { name: "Délka" });
     const ten = screen.getByRole("radio", { name: "10 min" }); // the default
     expect(ten).toHaveAttribute("aria-checked", "true");
@@ -164,12 +171,46 @@ describe("the start screen", () => {
   });
 });
 
+describe("the settings panel", () => {
+  it("shows the daily training on the card, closes with Hotovo or Escape, and the card follows the choices", async () => {
+    mockFetch({});
+    render(<Trainer />);
+    const user = userEvent.setup();
+    expect(screen.getByText("Bleskový překlad · hlasem · 10 min")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: SETTINGS }));
+    const dialog = screen.getByRole("dialog", { name: "Denní trénink" });
+    expect(window.location.search).toBe("?screen=settings");
+    await user.click(screen.getByRole("radio", { name: "Textem" }));
+    await user.click(screen.getByRole("radio", { name: "20 min" }));
+    await user.click(within(dialog).getByRole("button", { name: "Hotovo" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Bleskový překlad · textem · 20 min")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Začít · 20 min" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: SETTINGS }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("the longer exercises open their own start screen, and the arrow goes back", async () => {
+    mockFetch({});
+    render(<Trainer />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Rozhovor/ }));
+    expect(screen.getByRole("heading", { name: "Rozhovor" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Trénink" }));
+    expect(screen.getByRole("heading", { name: "Co dnes potrénuješ?" })).toBeInTheDocument();
+  });
+});
+
 describe("sound and automation settings", () => {
   it("can be switched off on the start screen and are remembered", async () => {
     mockFetch({});
     render(<Trainer />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Zvuk a automatika" }));
+    await user.click(screen.getByRole("button", { name: SETTINGS }));
     const sounds = screen.getByRole("checkbox", { name: /Zvuky/ });
     const read = screen.getByRole("checkbox", { name: /Přečíst „Řekni to takhle“ nahlas/ });
     const record = screen.getByRole("checkbox", { name: /Nahrávat zopakování samo/ });

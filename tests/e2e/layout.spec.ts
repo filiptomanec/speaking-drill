@@ -9,7 +9,7 @@ async function noHorizontalScroll(page: import("@playwright/test").Page) {
 
 test("home, stats and the drill fit the screen", async ({ page, isMobile }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Co dnes potrénuješ?" })).toBeVisible();
   await noHorizontalScroll(page);
   // The side panel with this week's numbers is desktop-only.
   const aside = page.locator("aside").first();

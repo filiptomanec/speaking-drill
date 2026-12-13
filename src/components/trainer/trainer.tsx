@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, use, useCallback, useEffect, useRef, useState } from "react";
 import { Icon, type Outcome } from "@/components/ink";
 import { Segmented } from "@/components/segmented";
 import { type InputMode, type Mode, SECONDS_PER_ITEM, SESSION_MINUTES } from "@/lib/config";
@@ -59,11 +59,11 @@ export function sentencesLabel(n: number) {
   return `${n} ${n === 1 ? "věta" : n >= 2 && n <= 4 ? "věty" : "vět"}`;
 }
 
-type Screen = "monologue" | "conversation";
+type Screen = "monologue" | "conversation" | "settings";
 
 function readScreen(search: string): Screen | null {
   const s = new URLSearchParams(search).get("screen");
-  return s === "monologue" || s === "conversation" ? s : null;
+  return s === "monologue" || s === "conversation" || s === "settings" ? s : null;
 }
 
 /** Back to the training start screen from a mode's start screen. */
@@ -129,6 +129,8 @@ export function Trainer({
   const [conversation, setConversation] = useState(false);
   /** A "Rozhovor" is running. */
   const [talk, setTalk] = useState<StartConversationResponse | null>(null);
+  /** The panel with length, mode, input and sound is open. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // localStorage and the address are only available after hydration.
   useEffect(() => {
@@ -149,17 +151,21 @@ export function Trainer({
   function applyScreen(s: Screen | null) {
     setMonologue(s === "monologue");
     setConversation(s === "conversation");
+    setSettingsOpen(s === "settings");
   }
-  /** Opens the start screen of "Třikrát rychleji" or "Rozhovor" as its own history entry. */
+  /** Opens the settings panel or the start screen of a mode as its own history entry (back closes it). */
   function openScreen(s: Screen) {
     setError(null);
     applyScreen(s);
-    window.history.pushState(null, "", `?screen=${s}`);
+    window.history.pushState({ trainerScreen: s }, "", `?screen=${s}`);
   }
   function closeScreen() {
     setError(null);
     applyScreen(null);
-    if (readScreen(window.location.search)) window.history.replaceState(null, "", window.location.pathname);
+    if (!readScreen(window.location.search)) return;
+    // Opened from here: step back, so the back gesture does not reopen it. Opened from a link: drop it.
+    if ((window.history.state as { trainerScreen?: string } | null)?.trainerScreen) window.history.back();
+    else window.history.replaceState(null, "", window.location.pathname);
   }
   function leavePractice() {
     setPractice(null);
@@ -614,10 +620,49 @@ export function Trainer({
   return (
     <div className="flex flex-1 flex-col pt-6 sm:flex-row sm:gap-20 sm:pt-12">
       <section className="flex flex-1 flex-col sm:max-w-[560px]">
-        <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Kolik času dnes máš?</h1>
-        {dueNote}
+        <h1 className="anim-up font-serif text-[38px] leading-[1.08] sm:text-[54px]">Co dnes potrénuješ?</h1>
 
-        <div className="anim-up mt-5 flex flex-col gap-4">
+        <div className="anim-up mt-5 flex flex-col gap-3 rounded-2xl border border-line-strong p-[18px]">
+          <p className="cap">Denní trénink</p>
+          <p className="font-serif text-[23px] leading-[1.2] text-pretty">
+            {mode.title} · {prefs.inputMode === "voice" ? "hlasem" : "textem"} · {prefs.minutes} min
+          </p>
+          <div className="-mt-1">
+            <p key={mode.id} className="text-[13px] text-muted">
+              {mode.desc}
+            </p>
+            {dueNote}
+          </div>
+          {error && <p className="text-sm text-bad">{error}</p>}
+          <button
+            type="button"
+            onClick={() => start()}
+            disabled={starting}
+            className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60"
+          >
+            {starting ? "Připravuji…" : `Začít · ${prefs.minutes} min`}
+          </button>
+          <button
+            type="button"
+            onClick={() => openScreen("settings")}
+            className="min-h-11 self-center px-2 text-[14px] text-muted underline underline-offset-4"
+          >
+            Změnit délku, režim a zvuk
+          </button>
+        </div>
+
+        <div className="anim-up mt-6">
+          <p className="cap mb-1">Delší mluvení</p>
+          <ModeRow icon="repeat" title="Třikrát rychleji" line="Jedna odpověď za 90, 60 a 45 s" minutes={5} onClick={() => openScreen("monologue")} />
+          <ModeRow icon="chat" title="Rozhovor" line="Pohovor nebo meeting, AI se doptává" minutes={5} onClick={() => openScreen("conversation")} />
+        </div>
+
+        {weekStrip && <div className="sm:hidden">{weekStrip}</div>}
+      </section>
+      {aside && <aside className="mt-14 hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
+
+      {settingsOpen && (
+        <SettingsSheet onClose={closeScreen}>
           <div className="flex flex-col gap-2">
             <p id="seg-minutes" className="cap">
               Délka
@@ -660,84 +705,117 @@ export function Trainer({
               onChange={(im) => update({ inputMode: im })}
             />
           </div>
-        </div>
+          <SoundSettings />
+        </SettingsSheet>
+      )}
+    </div>
+  );
+}
 
-        <SoundSettings />
+const MODE_ICONS = {
+  repeat: (
+    <>
+      <path d="M4 12a8 8 0 0 1 13.7-5.6L20 9" />
+      <path d="M20 4v5h-5" />
+      <path d="M20 12a8 8 0 0 1-13.7 5.6L4 15" />
+      <path d="M4 20v-5h5" />
+    </>
+  ),
+  chat: (
+    <>
+      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
+      <path d="M9 11h6" />
+      <path d="M9 14h4" />
+    </>
+  ),
+};
 
+/** A longer speaking exercise on the start screen: opens its own start screen. */
+function ModeRow(props: { icon: keyof typeof MODE_ICONS; title: string; line: string; minutes: number; onClick: () => void }) {
+  return (
+    <button type="button" onClick={props.onClick} className="flex min-h-16 w-full items-center gap-3.5 border-b border-line py-3 text-left">
+      <span className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-accent-soft text-accent">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          {MODE_ICONS[props.icon]}
+        </svg>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[15px] font-semibold">{props.title}</span>
+        <span className="block text-[13px] text-muted">{props.line}</span>
+      </span>
+      <span className="flex-none text-[13px] text-muted">{props.minutes} min</span>
+    </button>
+  );
+}
+
+/** The daily training's settings, in a panel from the bottom (centred on a wide screen). */
+function SettingsSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    titleRef.current?.focus();
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center sm:items-center">
+      <button type="button" tabIndex={-1} aria-label="Zavřít nastavení" onClick={onClose} className="sheet-scrim absolute inset-0 bg-ink/45" />
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="sheet-panel pb-safe relative flex max-h-[92dvh] w-full flex-col gap-4 overflow-y-auto rounded-t-[22px] bg-paper px-6 pt-2.5 sm:max-w-[480px] sm:rounded-[22px] sm:pt-6 sm:pb-6"
+      >
+        <span aria-hidden="true" className="h-1 w-10 flex-none self-center rounded bg-line-strong sm:hidden" />
+        <h2 id="settings-title" ref={titleRef} tabIndex={-1} className="font-serif text-[26px] leading-tight outline-none">
+          Denní trénink
+        </h2>
+        {children}
         <button
           type="button"
-          onClick={() => openScreen("monologue")}
-          className="anim-up mt-1 flex min-h-14 w-full items-center justify-between gap-3 border-y border-line py-2.5 text-left sm:max-w-[560px]"
+          onClick={onClose}
+          className="mb-4 h-14 w-full flex-none rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] sm:mb-0"
         >
-          <span>
-            <span className="block text-[15px] font-semibold">Třikrát rychleji</span>
-            <span className="block text-[13px] text-muted">Jedna delší odpověď třikrát za sebou: 90, 60 a 45 s.</span>
-          </span>
-          <Icon name="chev" className="h-5 w-5 flex-none text-muted" />
+          Hotovo
         </button>
-        <button
-          type="button"
-          onClick={() => openScreen("conversation")}
-          className="anim-up flex min-h-14 w-full items-center justify-between gap-3 border-b border-line py-2.5 text-left sm:max-w-[560px]"
-        >
-          <span>
-            <span className="block text-[15px] font-semibold">Rozhovor</span>
-            <span className="block text-[13px] text-muted">Pohovor nebo meeting s AI, která se doptává. Hodnocení na konci.</span>
-          </span>
-          <Icon name="chev" className="h-5 w-5 flex-none text-muted" />
-        </button>
-
-        {weekStrip && <div className="sm:hidden">{weekStrip}</div>}
-
-        {error && <p className="mt-4 text-sm text-bad">{error}</p>}
-
-        <div className="mt-auto pt-6 sm:mt-6 sm:pt-0">
-          <button
-            type="button"
-            onClick={() => start()}
-            disabled={starting}
-            className="h-14 w-full rounded-full bg-accent text-[17px] font-semibold text-white transition-transform active:scale-[.97] disabled:opacity-60 sm:w-[280px]"
-          >
-            {starting ? "Připravuji…" : `Začít · ${prefs.minutes} min`}
-          </button>
-        </div>
       </section>
-      {aside && <aside className="mt-14 hidden sm:block sm:w-80 sm:border-l sm:border-line sm:pl-10">{aside}</aside>}
     </div>
   );
 }
 
 function SoundSettings() {
   const settings = useSettings();
-  const [open, setOpen] = useState(false);
   const rows: { key: "sounds" | "autoPlayTarget" | "autoRecordRepeat"; label: string }[] = [
     { key: "sounds", label: "Zvuky (signál k mluvení, tóny verdiktu)" },
     { key: "autoPlayTarget", label: "Přečíst „Řekni to takhle“ nahlas" },
     { key: "autoRecordRepeat", label: "Nahrávat zopakování samo" },
   ];
   return (
-    <div className="mt-2 text-sm">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 items-center gap-2 text-muted">
-        <span aria-hidden="true" className={`inline-block transition-transform ${open ? "rotate-90" : ""}`}>
-          ›
-        </span>
-        Zvuk a automatika
-      </button>
-      {open && (
-        <div className="flex flex-col pb-2 pl-5">
-          {rows.map((r) => (
-            <label key={r.key} className="flex min-h-11 items-center gap-3">
-              <input
-                type="checkbox"
-                checked={settings[r.key]}
-                onChange={(e) => updateSettings({ [r.key]: e.target.checked })}
-                className="h-5 w-5 accent-accent"
-              />
-              <span>{r.label}</span>
-            </label>
-          ))}
-        </div>
-      )}
+    <div className="flex flex-col">
+      <p className="cap">Zvuk a automatika</p>
+      {rows.map((r) => (
+        <label key={r.key} className="flex min-h-12 items-center justify-between gap-4 border-b border-line text-[15px]">
+          <span>{r.label}</span>
+          <input type="checkbox" checked={settings[r.key]} onChange={(e) => updateSettings({ [r.key]: e.target.checked })} className="peer sr-only" />
+          <span
+            aria-hidden="true"
+            className="flex h-[26px] w-11 flex-none rounded-full bg-line-strong p-[3px] transition-colors peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent [&>span]:transition-transform peer-checked:[&>span]:translate-x-[18px]"
+          >
+            <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+          </span>
+        </label>
+      ))}
     </div>
   );
 }

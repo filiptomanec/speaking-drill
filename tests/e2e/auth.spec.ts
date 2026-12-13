@@ -38,7 +38,7 @@ test.describe("signed out", () => {
 
     await page.getByLabel("Heslo").fill(PASSWORD);
     await page.getByRole("button", { name: "Přihlásit" }).click();
-    await expect(page.getByRole("heading", { name: "Kolik času dnes máš?" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Co dnes potrénuješ?" })).toBeVisible();
     const cookie = (await page.context().cookies()).find((c) => c.name === "sd_session");
     expect(cookie?.httpOnly).toBe(true);
   });
